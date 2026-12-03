@@ -1,6 +1,5 @@
 """Regression tests for timesheets/exports."""
 
-import base64
 import tempfile
 import zipfile
 from datetime import date, timedelta
@@ -17,6 +16,7 @@ from django.urls import reverse
 from .base import AppTestCase
 from openpyxl import load_workbook
 from pypdf import PdfReader
+from PIL import Image
 from decimal import Decimal
 
 from accounts.models import EmployeeProfile
@@ -229,10 +229,10 @@ class ExporterServiceTests(TimesheetExportTestBase):
         self.assertIn("Expense Report", pdf_text)
         self.assertIn("Totals", pdf_text)
         self.assertIn("Grand Total", pdf_text)
-        self.assertIn("Overnight", pdf_text)
-        self.assertIn("Stays: 1", pdf_text)
+        self.assertIn("Startup Bonus", pdf_text)
+        self.assertIn("Bonuses: 1", pdf_text)
         self.assertIn("Rate: $50.00", pdf_text)
-        self.assertIn("Overnight Total: $50.00", pdf_text)
+        self.assertIn("Startup Bonus Total: $50.00", pdf_text)
         self.assertIn("$18.00", pdf_text)      # Mileage
         self.assertIn("$50.00", pdf_text)      # Overnight reimbursement
         self.assertIn("$125.00", pdf_text)     # Hotel
@@ -255,7 +255,7 @@ class ExporterServiceTests(TimesheetExportTestBase):
         self.assertIn("$0.00", pdf_text)
         self.assertIn("Receipts", pdf_text)
         self.assertIn("No receipts were submitted for this timesheet.", pdf_text)
-        
+
     def test_overnight_rate_uses_exact_year_and_fallback(self):
         """Verify that overnight rate uses exact year and fallback."""
         OvernightRate.objects.update_or_create(year=2026, defaults={"rate": Decimal("50.00")})
@@ -285,6 +285,22 @@ class ExporterServiceTests(TimesheetExportTestBase):
 
 class ReceiptPdfTests(TimesheetExportTestBase):
     """Exercise the receipt pdf workflow and protect its expected behavior from regressions."""
+    @staticmethod
+    def make_png_bytes():
+        """Generate a fully decodable PNG rather than relying on encoded fixtures."""
+        with BytesIO() as stream:
+            with Image.new("RGB", (64, 48), "white") as image:
+                image.save(stream, format="PNG")
+            return stream.getvalue()
+
+    def make_receipt(self, timesheet, filename, content):
+        return TimesheetReceipt.objects.create(
+            timesheet=timesheet,
+            uploaded_by=self.employee,
+            file=SimpleUploadedFile(filename, content, content_type="image/png"),
+            original_filename=filename,
+        )
+
     def test_receipts_pdf_without_receipts_creates_one_page_pdf(self):
         """Verify that receipts pdf without receipts creates one page pdf."""
         timesheet = self.make_timesheet()
@@ -311,9 +327,7 @@ class ReceiptPdfTests(TimesheetExportTestBase):
     def test_receipts_pdf_includes_uploaded_image(self):
         """Verify that receipts pdf includes uploaded image."""
         timesheet = self.make_timesheet()
-        png_bytes = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlqQAAAAASUVORK5CYII="
-        )
+        png_bytes = self.make_png_bytes()
         TimesheetReceipt.objects.create(
             timesheet=timesheet,
             uploaded_by=self.employee,
@@ -326,6 +340,56 @@ class ReceiptPdfTests(TimesheetExportTestBase):
 
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
         self.assertEqual(len(PdfReader(BytesIO(pdf_bytes)).pages), 1)
+
+    def test_receipts_pdf_warns_about_missing_file(self):
+        timesheet = self.make_timesheet()
+        receipt = self.make_receipt(timesheet, "missing.png", self.make_png_bytes())
+        receipt.file.storage.delete(receipt.file.name)
+
+        reader = PdfReader(BytesIO(build_receipts_pdf_bytes(timesheet)))
+        self.assertEqual(len(reader.pages), 2)
+        self.assertIn("WARNING: Incomplete receipt packet", reader.pages[0].extract_text())
+        self.assertIn("1 of 1", reader.pages[0].extract_text())
+        self.assertIn("Receipt unavailable: missing.png", reader.pages[1].extract_text())
+        self.assertIn("stored receipt file is missing", reader.pages[1].extract_text())
+        self.assertNotIn(self.media_dir.name, reader.pages[1].extract_text())
+
+    def test_receipts_pdf_warns_about_corrupted_image(self):
+        timesheet = self.make_timesheet()
+        self.make_receipt(timesheet, "corrupt.png", b"not a valid PNG")
+
+        reader = PdfReader(BytesIO(build_receipts_pdf_bytes(timesheet)))
+        self.assertEqual(len(reader.pages), 2)
+        self.assertIn("WARNING: Incomplete receipt packet", reader.pages[0].extract_text())
+        self.assertIn("Receipt unavailable: corrupt.png", reader.pages[1].extract_text())
+        self.assertIn("could not be read or embedded", reader.pages[1].extract_text())
+
+    def test_receipts_pdf_preserves_valid_image_when_another_is_missing(self):
+        timesheet = self.make_timesheet()
+        self.make_receipt(timesheet, "valid.png", self.make_png_bytes())
+        missing = self.make_receipt(timesheet, "missing.png", self.make_png_bytes())
+        missing.file.storage.delete(missing.file.name)
+
+        reader = PdfReader(BytesIO(build_receipts_pdf_bytes(timesheet)))
+        self.assertEqual(len(reader.pages), 3)
+        self.assertIn("1 of 2", reader.pages[0].extract_text())
+        self.assertIn("valid.png", reader.pages[1].extract_text())
+        self.assertGreater(len(reader.pages[1].images), 0)
+        self.assertIn("Receipt unavailable: missing.png", reader.pages[2].extract_text())
+
+    def test_full_timesheet_pdf_preserves_valid_image_and_warns_about_missing_file(self):
+        timesheet = self.make_timesheet()
+        self.make_entry(timesheet)
+        self.make_receipt(timesheet, "valid.png", self.make_png_bytes())
+        missing = self.make_receipt(timesheet, "missing.png", self.make_png_bytes())
+        missing.file.storage.delete(missing.file.name)
+
+        reader = PdfReader(str(build_timesheet_pdf(timesheet)))
+        self.assertIn("WARNING: Incomplete receipt packet", reader.pages[-3].extract_text())
+        self.assertIn("1 of 2", reader.pages[-3].extract_text())
+        self.assertIn("valid.png", reader.pages[-2].extract_text())
+        self.assertGreater(len(reader.pages[-2].images), 0)
+        self.assertIn("Receipt unavailable: missing.png", reader.pages[-1].extract_text())
 
     def test_receipts_filename_uses_initials_and_week_start(self):
         """Verify that receipts filename uses initials and week start."""

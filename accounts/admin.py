@@ -51,7 +51,7 @@ class EmployeeProfileAdmin(admin.ModelAdmin):
         """Provide the formfield for foreignkey operation for this module."""
         if db_field.name == "supervisor":
             from django.contrib.auth.models import User
-            kwargs["queryset"] = User.objects.filter(groups__name="ProjectManagers", is_active=True).distinct().order_by("last_name", "first_name", "username")
+            kwargs["queryset"] = User.objects.filter(groups__name="Supervisors", is_active=True).distinct().order_by("last_name", "first_name", "username")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 

@@ -36,7 +36,7 @@ from absence.services.pto_import import (
 )
 from absence.services.request_days import parse_daily_hours, request_day_minutes, save_request_days
 from absence.services.time_values import is_full_employment_week_range
-from timesheets.permissions import is_management_staff, is_project_manager
+from timesheets.permissions import is_management_staff, is_supervisor
 
 User = get_user_model()
 
@@ -194,7 +194,7 @@ def absence_submit(request, pk):
     profile = getattr(request.user, "employee_profile", None)
     account = PTOAccount.objects.filter(employee=request.user).first()
     absence.manager = profile.supervisor if profile else None
-    if absence.manager is None and (is_project_manager(request.user) or is_management_staff(request.user)):
+    if absence.manager is None and (is_supervisor(request.user) or is_management_staff(request.user)):
         absence.manager = request.user
     absence.submitted_by = request.user
     absence.submitted_at = timezone.now()
@@ -249,7 +249,7 @@ def absence_submit(request, pk):
 @login_required
 def absence_approvals(request):
     """Handle the absence approvals request and enforce the workflow rules for this operation."""
-    if not (is_project_manager(request.user) or is_management_staff(request.user)):
+    if not (is_supervisor(request.user) or is_management_staff(request.user)):
         return HttpResponseForbidden("Supervisor access required.")
 
     qs = AbsenceRequest.objects.select_related("employee", "manager")
@@ -367,7 +367,7 @@ def exception_deny(request, pk):
 def pto_balance_list(request):
     """Handle the pto balance list request and enforce the workflow rules for this operation."""
     employees = employees_manageable_by(request.user)
-    if not (is_project_manager(request.user) or is_management_staff(request.user)):
+    if not (is_supervisor(request.user) or is_management_staff(request.user)):
         return HttpResponseForbidden("Supervisor access required.")
     accounts = {
         account.employee_id: account

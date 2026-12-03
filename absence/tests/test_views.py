@@ -20,7 +20,7 @@ class AbsenceViewBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         """Provide the set up test data helper used by this test suite."""
-        pm_group, _ = Group.objects.get_or_create(name="ProjectManagers")
+        pm_group, _ = Group.objects.get_or_create(name="Supervisors")
         management_group, _ = Group.objects.get_or_create(name="Management Staff")
         cls.manager = User.objects.create_user(username="manager", first_name="Mandy", last_name="Manager", password="test")
         cls.manager.groups.add(pm_group)

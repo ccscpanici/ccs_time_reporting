@@ -51,7 +51,7 @@ class TimesheetWorkflowBase(AppTestCase):
             last_name="User",
             is_staff=True,
         )
-        cls.add_to_group(cls.manager, "ProjectManagers")
+        cls.add_to_group(cls.manager, "Supervisors")
         cls.add_to_group(cls.management, "Management Staff")
         EmployeeProfile.objects.create(user=cls.employee, supervisor=cls.manager)
         EmployeeProfile.objects.create(user=cls.other_employee)

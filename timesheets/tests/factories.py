@@ -12,6 +12,7 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.utils import timezone
 
 from accounts.models import EmployeeProfile
 from timesheets.models import Customer, Job, TimeEntry, Timesheet
@@ -82,6 +83,7 @@ def make_timesheet(
         "mileage_rate": Decimal("0.72"),
         "entries_per_day": 5,
         "template_entries_per_day": 5,
+        "submitted_at": timezone.now() if status != Timesheet.Status.DRAFT else None,
     }
     values.update(overrides)
     return Timesheet.objects.create(

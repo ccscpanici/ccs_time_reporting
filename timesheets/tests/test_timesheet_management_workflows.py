@@ -60,8 +60,8 @@ class ManagementWorkflowBase(AppTestCase):
             first_name="Business",
             last_name="Admin",
         )
-        cls.add_to_group(cls.manager, "ProjectManagers")
-        cls.add_to_group(cls.other_manager, "ProjectManagers")
+        cls.add_to_group(cls.manager, "Supervisors")
+        cls.add_to_group(cls.other_manager, "Supervisors")
         cls.add_to_group(cls.management, "Management Staff")
         cls.add_to_group(cls.business_admin, "Business Admin")
 
@@ -199,7 +199,7 @@ class ApprovalQueueAndDecisionTests(ManagementWorkflowBase):
 
         timesheet.refresh_from_db()
         self.assertEqual(timesheet.status, Timesheet.Status.APPROVED)
-        self.assertRedirects(response, timesheet.get_absolute_url())
+        self.assertRedirects(response, reverse("timesheet_approvals"))
 
     def test_reject_requires_reason(self):
         """Verify that reject requires reason."""

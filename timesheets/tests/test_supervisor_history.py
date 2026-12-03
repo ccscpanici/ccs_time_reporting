@@ -15,17 +15,17 @@ class SupervisorHistoryTests(TestCase):
         self.supervisor = User.objects.create_user(username="history_supervisor", password="pass")
         self.other = User.objects.create_user(username="history_other", password="pass")
         self.employee = User.objects.create_user(username="history_employee", password="pass")
-        Group.objects.get_or_create(name="ProjectManagers")[0].user_set.add(self.supervisor)
+        Group.objects.get_or_create(name="Supervisors")[0].user_set.add(self.supervisor)
         EmployeeProfile.objects.update_or_create(user=self.employee, defaults={"supervisor": self.supervisor})
         self.draft = Timesheet.objects.create(employee=self.employee, week_start=date(2026, 10, 4))
         self.submitted = Timesheet.objects.create(employee=self.employee, week_start=date(2026, 10, 11), status=Timesheet.Status.APPROVED, submitted_at=timezone.now())
         self.reopened = Timesheet.objects.create(employee=self.employee, week_start=date(2026, 10, 18), status=Timesheet.Status.REOPENED, submitted_at=timezone.now())
 
     def test_assigned_supervisor_draft_excluded_from_history_and_review(self):
-        # Preserve legacy detail permissions; new supervisor pages exclude unsubmitted drafts.
-        self.assertTrue(can_view_timesheet(self.supervisor, self.draft))
+        # Never-submitted drafts are private.
+        self.assertFalse(can_view_timesheet(self.supervisor, self.draft))
         self.client.force_login(self.supervisor)
-        self.assertEqual(self.client.get(reverse("timesheet_detail", args=[self.draft.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("timesheet_detail", args=[self.draft.pk])).status_code, 404)
         history = self.client.get(reverse("supervisor_timesheet_history"))
         self.assertEqual(history.status_code, 200)
         self.assertNotIn(self.draft.pk, [sheet.pk for sheet in history.context["timesheets"]])
@@ -87,3 +87,37 @@ class SupervisorHistoryTests(TestCase):
         history = self.client.get(reverse("supervisor_timesheet_history"))
         self.assertEqual(history.status_code, 200)
         self.assertContains(history, target)
+
+    def test_project_manager_alone_cannot_review_assigned_employee(self):
+        self.supervisor.groups.clear()
+        Group.objects.get_or_create(name="ProjectManagers")[0].user_set.add(self.supervisor)
+        self.client.force_login(self.supervisor)
+        self.assertEqual(self.client.get(reverse("timesheet_supervisor_review", args=[self.submitted.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("timesheet_detail", args=[self.submitted.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("active_project_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("jobgrid:grid")).status_code, 200)
+
+    def test_supervisor_receipt_access_and_read_only_review(self):
+        from tempfile import TemporaryDirectory
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from timesheets.models import TimesheetReceipt
+        with TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            receipt = TimesheetReceipt.objects.create(timesheet=self.submitted, uploaded_by=self.employee,
+                original_filename="receipt.pdf", file=SimpleUploadedFile("receipt.pdf", b"receipt"))
+            url = reverse("timesheet_receipt_download", args=[receipt.pk])
+            self.client.force_login(self.supervisor)
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(b"".join(response.streaming_content), b"receipt")
+            response.close()
+            review = self.client.get(reverse("timesheet_supervisor_review", args=[self.submitted.pk]))
+            self.assertContains(review, url)
+            self.assertNotContains(review, "Request Reopen")
+            self.assertEqual(self.client.get(reverse("timesheet_edit", args=[self.submitted.pk])).status_code, 404)
+            self.assertEqual(self.client.post(reverse("timesheet_receipt_delete", args=[receipt.pk])).status_code, 404)
+            self.client.force_login(self.other)
+            self.assertEqual(self.client.get(url).status_code, 404)
+            self.supervisor.groups.clear()
+            Group.objects.get_or_create(name="ProjectManagers")[0].user_set.add(self.supervisor)
+            self.client.force_login(self.supervisor)
+            self.assertEqual(self.client.get(url).status_code, 404)

@@ -54,8 +54,8 @@ class EmployeeProfile(models.Model):
         null=True,
         blank=True,
         related_name="direct_reports",
-        limit_choices_to={"groups__name": "ProjectManagers"},
-        help_text="Project manager responsible for approving this employee's timesheets.",
+        limit_choices_to={"groups__name": "Supervisors"},
+        help_text="Supervisor responsible for approving this employee's timesheets.",
     )
 
     # Employee home address used for timesheet export header fields.

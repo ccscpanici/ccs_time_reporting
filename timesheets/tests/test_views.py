@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.urls import reverse
+from django.utils import timezone
 from .base import AppTestCase
 
 from accounts.models import EmployeeProfile
@@ -52,7 +53,7 @@ class TimesheetViewTestBase(AppTestCase):
         )
 
         project_managers, _ = Group.objects.get_or_create(
-            name="ProjectManagers"
+            name="Supervisors"
         )
         
         management_staff, _ = Group.objects.get_or_create(
@@ -76,6 +77,7 @@ class TimesheetViewTestBase(AppTestCase):
             employee=employee or self.employee,
             week_start=week_start or self.week_start,
             status=status,
+            submitted_at=timezone.now() if status != Timesheet.Status.DRAFT else None,
         )
         if with_entry:
             TimeEntry.objects.create(
@@ -116,8 +118,8 @@ class AuthenticationAndOwnershipTests(TimesheetViewTestBase):
         self.assertEqual(response.status_code, 404)
 
     def test_assigned_project_manager_can_view_employee_timesheet(self):
-        """Verify that assigned project manager can view employee timesheet."""
-        timesheet = self.make_timesheet()
+        """Verify that assigned supervisor can view submitted employee timesheet."""
+        timesheet = self.make_timesheet(status=Timesheet.Status.SUBMITTED)
         self.client.force_login(self.project_manager)
 
         response = self.client.get(reverse("timesheet_detail", args=[timesheet.pk]))

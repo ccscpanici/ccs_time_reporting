@@ -46,7 +46,7 @@ class EmployeeProfileAdminTests(TestCase):
         self.assertEqual(self.model_admin.supervisor_name(self.profile), "Not assigned")
 
     def test_supervisor_choices_remain_active_project_managers(self):
-        group, _ = Group.objects.get_or_create(name="ProjectManagers")
+        group, _ = Group.objects.get_or_create(name="Supervisors")
         self.supervisor.groups.add(group)
         inactive = User.objects.create_user(username="inactive", is_active=False)
         inactive.groups.add(group)

@@ -3,6 +3,7 @@
 Views coordinate permissions, forms, service-layer operations, messages, and responses.
 """
 
+import logging
 import threading
 import tempfile
 import zipfile
@@ -40,11 +41,13 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from .permissions import can_approve_timesheet, can_view_timesheet, is_business_admin, is_management_staff, is_project_manager
+from .permissions import can_approve_timesheet, can_view_timesheet, is_business_admin, is_management_staff, is_project_manager, is_supervisor
 from django.views.decorators.http import require_POST, require_http_methods
 from timesheets.services.history import build_timesheet_history
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
 
 def _job_number_sort_key(job):
     """Return a numeric-aware sort key for CCS job numbers.
@@ -453,7 +456,7 @@ def timesheet_list(request):
 @login_required
 def supervisor_timesheet_history(request):
     """Read-only history of previously submitted timesheets for assigned staff."""
-    if not is_project_manager(request.user):
+    if not is_supervisor(request.user):
         raise Http404()
 
     from django.contrib.auth import get_user_model
@@ -729,13 +732,14 @@ def timesheet_create(request):
 def timesheet_detail(request, pk):
     """Handle the timesheet detail request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
-    return render(request, "timesheets/detail.html", _timesheet_review_context(request, timesheet))
+    template = "timesheets/detail.html" if timesheet.employee_id == request.user.id else "timesheets/supervisor_review.html"
+    return render(request, template, _timesheet_review_context(request, timesheet))
 
 
 @login_required
 def timesheet_supervisor_review(request, pk):
     """Dedicated supervisor/management review for previously submitted timesheets."""
-    if not is_project_manager(request.user) and not is_business_admin(request.user):
+    if not is_supervisor(request.user) and not is_business_admin(request.user):
         raise Http404()
     timesheet = get_timesheet_for_request_user(request, pk)
     if timesheet.submitted_at is None:
@@ -1237,8 +1241,8 @@ def timesheet_bulk_zip_upload(request):
 @login_required
 def job_import(request):
     """Handle the job import request and enforce the workflow rules for this operation."""
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
 
     if request.method == "POST":
@@ -1264,8 +1268,8 @@ def job_import(request):
 @login_required
 def job_import_preview(request, pk):
     """Handle the job import preview request and enforce the workflow rules for this operation."""
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
 
     import_record = get_object_or_404(JobListImport, pk=pk)
@@ -1288,8 +1292,8 @@ def job_import_preview(request, pk):
 @login_required
 def job_import_apply(request, pk):
     """Handle the job import apply request and enforce the workflow rules for this operation."""
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
     if request.method != "POST":
         return redirect("job_import_preview", pk=pk)
@@ -1994,7 +1998,7 @@ def timesheet_download_ready(request, artifact_pk):
         pk=artifact_pk,
     )
 
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return render(
@@ -2016,7 +2020,7 @@ def timesheet_submitted_download(request, artifact_pk):
         pk=artifact_pk,
     )
 
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return render(
@@ -2040,7 +2044,7 @@ def timesheet_artifact_download(request, artifact_pk):
 
     # Regular users may only download their own submitted artifacts.
     # Management staff can download artifacts for reviewed timesheets.
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return attachment_response(artifact)
@@ -2107,11 +2111,26 @@ def timesheet_receipt_download(request, receipt_pk):
         pk=receipt_pk,
     )
 
-    if receipt.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, receipt.timesheet):
         raise Http404()
 
+    try:
+        if not receipt.file.name:
+            raise FileNotFoundError("Receipt has no stored file.")
+        receipt_file = receipt.file.open("rb")
+    except OSError:
+        logger.warning("Receipt %s could not be opened.", receipt.pk, exc_info=True)
+        response = HttpResponse(
+            "This receipt file is unavailable. Please contact an administrator.",
+            status=404,
+            content_type="text/plain; charset=utf-8",
+        )
+        response["Cache-Control"] = "no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
     response = FileResponse(
-        receipt.file.open("rb"),
+        receipt_file,
         as_attachment=False,
         filename=receipt.filename(),
     )
@@ -2132,7 +2151,16 @@ def timesheet_receipts_pdf(request, pk):
     if not can_view_timesheet(request.user, timesheet):
         raise Http404()
 
-    pdf_bytes = build_receipts_pdf_bytes(timesheet)
+    try:
+        pdf_bytes = build_receipts_pdf_bytes(timesheet)
+    except Exception:
+        logger.exception("Receipt PDF generation failed for timesheet %s.", timesheet.pk)
+        messages.error(
+            request,
+            "The combined receipts PDF could not be generated. Please contact an administrator.",
+        )
+        return redirect(timesheet)
+
     filename = receipts_pdf_filename(timesheet)
 
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
@@ -2172,8 +2200,8 @@ def timesheet_receipt_delete(request, receipt_pk):
 @login_required
 def timesheet_approvals(request):
     """Handle the timesheet approvals request and enforce the workflow rules for this operation."""
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can view timesheet approvals.")
+    if not is_supervisor(request.user):
+        messages.error(request, "Only supervisors can view timesheet approvals.")
         return redirect("timesheet_list")
 
     timesheets = Timesheet.objects.filter(
@@ -2186,7 +2214,7 @@ def timesheet_approvals(request):
     )
 
     if not is_management_staff(request.user):
-        timesheets = timesheets.filter(employee__employee_profile__supervisor=request.user)
+        timesheets = timesheets.filter(employee__employee_profile__supervisor=request.user, submitted_at__isnull=False).exclude(employee=request.user)
 
     return render(request, "timesheets/approvals.html", {"timesheets": timesheets})
 

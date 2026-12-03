@@ -3,35 +3,32 @@
 Business rules live here so views and commands can share the same behavior.
 """
 
+import logging
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.pdfgen import canvas
+
+logger = logging.getLogger(__name__)
 
 
 def _add_text_page(pdf_writer, title, message):
-    """Internal helper used to add text page."""
+    """Add readable notice pages without exposing internal exception details."""
     stream = BytesIO()
-    page = canvas.Canvas(stream, pagesize=letter)
-    width, height = letter
-
-    page.setFont("Helvetica-Bold", 14)
-    page.drawString(72, height - 72, title)
-
-    page.setFont("Helvetica", 10)
-    text = page.beginText(72, height - 100)
+    styles = getSampleStyleSheet()
+    story = [Paragraph(escape(title), styles['Heading1']), Spacer(1, 12)]
     for line in message.splitlines():
-        text.textLine(line)
-    page.drawText(text)
-
-    page.showPage()
-    page.save()
+        story.append(Paragraph(escape(line) if line else '&#160;', styles['BodyText']))
+    SimpleDocTemplate(stream, pagesize=letter).build(story)
     stream.seek(0)
-
-    pdf_writer.add_page(PdfReader(stream).pages[0])
+    for page in PdfReader(stream).pages:
+        pdf_writer.add_page(page)
 
 
 def _add_image_receipt_page(pdf_writer, receipt, receipt_bytes):
@@ -77,9 +74,10 @@ def _add_image_receipt_page(pdf_writer, receipt, receipt_bytes):
 
 
 def build_receipts_pdf_bytes(timesheet):
-    """Return bytes for one combined PDF containing all receipts on a timesheet."""
+    """Return a combined PDF with explicit notices for unavailable receipts."""
     receipts = list(timesheet.receipts.all().order_by("uploaded_at", "pk"))
     pdf_writer = PdfWriter()
+    failures = []
 
     if not receipts:
         _add_text_page(
@@ -91,30 +89,57 @@ def build_receipts_pdf_bytes(timesheet):
     for receipt in receipts:
         filename = receipt.filename()
         extension = Path(filename).suffix.lower()
-
+        reason = None
         try:
             with receipt.file.open("rb") as receipt_file:
                 receipt_bytes = receipt_file.read()
 
+            # Validate each receipt independently before adding it to the packet.
+            receipt_writer = PdfWriter()
             if extension == ".pdf":
                 receipt_pdf = PdfReader(BytesIO(receipt_bytes))
+                if not len(receipt_pdf.pages):
+                    raise ValueError("Receipt PDF has no pages")
                 for page in receipt_pdf.pages:
-                    pdf_writer.add_page(page)
+                    receipt_writer.add_page(page)
             elif extension in {".png", ".jpg", ".jpeg", ".webp"}:
-                _add_image_receipt_page(pdf_writer, receipt, receipt_bytes)
+                _add_image_receipt_page(receipt_writer, receipt, receipt_bytes)
             else:
-                _add_text_page(
-                    pdf_writer,
-                    f"Unsupported receipt file: {filename}",
-                    "This receipt could not be embedded in the combined PDF.\n"
-                    "Please view or download the original receipt file from the timesheet.",
-                )
-        except Exception as exc:
+                reason = "Unsupported receipt file format. Download the original from the timesheet."
+
+            if reason is None:
+                validated = BytesIO()
+                receipt_writer.write(validated)
+                validated.seek(0)
+                for page in PdfReader(validated).pages:
+                    pdf_writer.add_page(page)
+        except FileNotFoundError:
+            reason = "The stored receipt file is missing. Contact your administrator."
+            logger.warning("Missing receipt: timesheet=%s receipt=%s", timesheet.pk, receipt.pk, exc_info=True)
+        except Exception:
+            reason = "The receipt could not be read or embedded. Contact your administrator."
+            logger.exception("Receipt PDF error: timesheet=%s receipt=%s", timesheet.pk, receipt.pk)
+
+        if reason is not None:
+            failures.append((filename, reason))
             _add_text_page(
                 pdf_writer,
-                f"Receipt error: {filename}",
-                f"This receipt could not be added to the combined PDF.\n\nError: {exc}",
+                f"Receipt unavailable: {filename}",
+                f"WARNING: This receipt was not fully included in the combined PDF.\n\n{reason}",
             )
+
+    if failures:
+        summary = PdfWriter()
+        _add_text_page(
+            summary,
+            "WARNING: Incomplete receipt packet",
+            f"Timesheet week: {timesheet.week_start}\n"
+            f"{len(failures)} of {len(receipts)} receipt file(s) could not be fully included.\n\n"
+            + "\n".join(f"{filename}: {reason}" for filename, reason in failures),
+        )
+        for page in pdf_writer.pages:
+            summary.add_page(page)
+        pdf_writer = summary
 
     output = BytesIO()
     pdf_writer.write(output)
