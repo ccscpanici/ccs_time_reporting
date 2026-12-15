@@ -195,14 +195,14 @@ class EmployeeFinancialProfile(models.Model):
     other_annual_costs = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     include_in_overhead = models.BooleanField(default=True)
     annual_working_hours = models.DecimalField(max_digits=8, decimal_places=2, default=2080)
-    customer_billing_rate = models.DecimalField(max_digits=9, decimal_places=2, default=140)
+    financial_configuration_complete = models.BooleanField(default=False, help_text="Confirm all employee cost assumptions have been reviewed.")
 
     class Meta:
         verbose_name = "Employee Financial Profile"
         verbose_name_plural = "Employee Financial Profiles"
         constraints = [
-            models.CheckConstraint(condition=models.Q(**{field + "__gte": 0}), name="acct_fin_" + {"annual_salary":"salary", "employer_payroll_taxes":"taxes", "annual_benefits":"benefits", "employer_401k":"401k", "annual_bonuses":"bonus", "other_annual_costs":"other", "customer_billing_rate":"billing"}[field] + "_gte0")
-            for field in ("annual_salary", "employer_payroll_taxes", "annual_benefits", "employer_401k", "annual_bonuses", "other_annual_costs", "customer_billing_rate")
+            models.CheckConstraint(condition=models.Q(**{field + "__gte": 0}), name="acct_fin_" + {"annual_salary":"salary", "employer_payroll_taxes":"taxes", "annual_benefits":"benefits", "employer_401k":"401k", "annual_bonuses":"bonus", "other_annual_costs":"other"}[field] + "_gte0")
+            for field in ("annual_salary", "employer_payroll_taxes", "annual_benefits", "employer_401k", "annual_bonuses", "other_annual_costs")
         ] + [
             models.CheckConstraint(condition=models.Q(annual_working_hours__gt=0), name="acct_fin_hours_gt0")
         ]
@@ -211,7 +211,7 @@ class EmployeeFinancialProfile(models.Model):
         from django.core.exceptions import ValidationError
         super().clean()
         errors = {}
-        for field in ("annual_salary", "employer_payroll_taxes", "annual_benefits", "employer_401k", "annual_bonuses", "other_annual_costs", "customer_billing_rate"):
+        for field in ("annual_salary", "employer_payroll_taxes", "annual_benefits", "employer_401k", "annual_bonuses", "other_annual_costs"):
             value = getattr(self, field)
             if value is not None and value < 0:
                 errors[field] = "Cannot be negative."

@@ -15,6 +15,10 @@ class Customer(models.Model):
     """Provide customer behavior for this module."""
     name = models.CharField(max_length=255, unique=True)
     active = models.BooleanField(default=True)
+    customer_billing_rate = models.DecimalField(max_digits=9, decimal_places=2, default=140)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(customer_billing_rate__gte=0), name="ts_customer_billing_gte0")]
 
     def __str__(self):
         """Provide the str operation for this module."""

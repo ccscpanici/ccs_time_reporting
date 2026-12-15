@@ -25,14 +25,14 @@ class EmployeeFinancialProfileSignalTests(TestCase):
 
         self.assertEqual(financial.annual_salary, Decimal("0"))
         self.assertEqual(financial.annual_working_hours, 2080)
-        self.assertEqual(financial.customer_billing_rate, Decimal("140"))
+        self.assertFalse(financial.financial_configuration_complete)
         self.assertTrue(financial.include_in_overhead)
 
     def test_updating_employee_does_not_overwrite_financial_profile(self):
         employee = self.create_employee("financial_signal_existing")
         financial = EmployeeFinancialProfile.objects.get(employee=employee)
         financial.annual_salary = Decimal("85000.00")
-        financial.customer_billing_rate = Decimal("175.00")
+        financial.financial_configuration_complete = True
         financial.include_in_overhead = False
         financial.save()
 
@@ -41,6 +41,6 @@ class EmployeeFinancialProfileSignalTests(TestCase):
 
         financial.refresh_from_db()
         self.assertEqual(financial.annual_salary, Decimal("85000.00"))
-        self.assertEqual(financial.customer_billing_rate, Decimal("175.00"))
+        self.assertTrue(financial.financial_configuration_complete)
         self.assertFalse(financial.include_in_overhead)
         self.assertEqual(EmployeeFinancialProfile.objects.filter(employee=employee).count(), 1)

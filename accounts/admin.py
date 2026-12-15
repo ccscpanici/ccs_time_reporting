@@ -102,7 +102,7 @@ class CompanyOverheadAdmin(admin.ModelAdmin):
 class EmployeeFinancialProfileAdmin(admin.ModelAdmin):
     """Compensation and burn-rate administration: superusers only."""
 
-    list_display = ("employee", "annual_salary", "include_in_overhead", "annual_working_hours", "customer_billing_rate", "current_burn_rate")
+    list_display = ("employee", "annual_salary", "include_in_overhead", "annual_working_hours", "financial_configuration_complete", "current_burn_rate")
     list_select_related = ("employee", "employee__user")
     search_fields = ("employee__user__first_name", "employee__user__last_name", "employee__user__username")
     list_filter = ("include_in_overhead", "employee__user__is_active")
@@ -110,7 +110,7 @@ class EmployeeFinancialProfileAdmin(admin.ModelAdmin):
     @admin.display(description="Current burn rate")
     def current_burn_rate(self, obj):
         from django.utils import timezone
-        return obj.burn_rate_on(timezone.localdate())
+        return obj.burn_rate_on(timezone.localdate()) if obj.financial_configuration_complete else None
 
     def has_module_permission(self, request):
         return bool(request.user.is_active and request.user.is_superuser)

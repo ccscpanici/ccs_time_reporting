@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="h3 mb-2">Project Profitability (Estimated)</h1>
-<p class="text-muted">Superuser only. Uses current employee cost and billing assumptions applied to approved, exported, and invoiced timesheet hours. Not actual QuickBooks revenue. Regular, overtime and double-time hours use the same hourly rates; expenses and parts are excluded.</p>
+<h1 class="h3 mb-2">Estimated Labor Profitability</h1>
+<p class="text-muted">Superuser only. Uses current employee cost and customer billing assumptions applied to approved, exported, and invoiced timesheet hours. Not actual QuickBooks revenue. Regular, overtime and double-time hours use the same hourly rates; expenses and parts are excluded. Incomplete costs or billing rates suppress profit and margin; historical rates are not snapshots.</p>
 <form method="get" class="card shadow-sm border-0 rounded-4 mb-3"><div class="card-body row g-3 align-items-end">
   <input type="hidden" name="run" value="1">
   <div class="col-md-3"><label class="form-label" for="job_number">Job number (optional)</label><input class="form-control" id="job_number" name="job_number" value="{{ job_number }}"></div>
@@ -12,9 +12,9 @@
 {% if report_ran %}
 {% if excluded_missing_rates %}<div class="alert alert-warning">{{ excluded_missing_rates }} time entries excluded because an employee financial profile is missing.</div>{% endif %}
 <div class="card shadow-sm border-0 rounded-4"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
-<thead><tr><th>Job</th><th>Description</th><th class="text-end">Hours</th><th class="text-end">Billable</th><th class="text-end">Nonbillable</th><th class="text-end">Labor Cost</th><th class="text-end">Estimated Revenue</th><th class="text-end">Estimated Profit</th><th class="text-end">Margin</th></tr></thead>
+<thead><tr><th>Job</th><th>Data status</th><th>Description</th><th class="text-end">Hours</th><th class="text-end">Billable</th><th class="text-end">Nonbillable</th><th class="text-end">Labor Cost</th><th class="text-end">Estimated Revenue</th><th class="text-end">Estimated Profit</th><th class="text-end">Margin</th></tr></thead>
 <tbody>{% for row in rows %}<tr>
-<td>{{ row.job_number }}</td><td>{{ row.description }}</td><td class="text-end">{{ row.total_hours|floatformat:2 }}</td><td class="text-end">{{ row.billable_hours|floatformat:2 }}</td><td class="text-end">{{ row.nonbillable_hours|floatformat:2 }}</td><td class="text-end">${{ row.labor_cost|floatformat:2 }}</td><td class="text-end">${{ row.estimated_revenue|floatformat:2 }}</td><td class="text-end">${{ row.estimated_profit|floatformat:2 }}</td><td class="text-end">{{ row.profit_margin|floatformat:1 }}%</td>
-</tr>{% empty %}<tr><td colspan="9" class="text-center p-4">No qualifying time entries found.</td></tr>{% endfor %}</tbody></table></div></div>
+<td>{{ row.job_number }}</td><td>{% if row.missing_cost_entries %}Employee costs incomplete — {{ row.missing_employee_count }} employee{{ row.missing_employee_count|pluralize }}, {{ row.missing_cost_entries }} time entr{{ row.missing_cost_entries|pluralize:"y,ies" }} {% endif %}{% if row.missing_rate_entries %}Customer billing rate unavailable — {{ row.missing_rate_entries }} time entr{{ row.missing_rate_entries|pluralize:"y,ies" }}{% endif %}{% if not row.missing_cost_entries and not row.missing_rate_entries %}Complete{% endif %}</td><td>{{ row.description }}</td><td class="text-end">{{ row.total_hours|floatformat:2 }}</td><td class="text-end">{{ row.billable_hours|floatformat:2 }}</td><td class="text-end">{{ row.nonbillable_hours|floatformat:2 }}</td><td class="text-end">{% if row.labor_cost is None %}—{% else %}${{ row.labor_cost|floatformat:2 }}{% endif %}</td><td class="text-end">{% if row.estimated_revenue is None %}—{% else %}${{ row.estimated_revenue|floatformat:2 }}{% endif %}</td><td class="text-end">{% if row.estimated_profit is None %}—{% else %}${{ row.estimated_profit|floatformat:2 }}{% endif %}</td><td class="text-end">{% if row.profit_margin is None %}—{% else %}{{ row.profit_margin|floatformat:1 }}%{% endif %}</td>
+</tr>{% empty %}<tr><td colspan="10" class="text-center p-4">No qualifying time entries found.</td></tr>{% endfor %}</tbody></table></div></div>
 {% else %}<div class="alert alert-info">Choose filters and click Run report.</div>{% endif %}
 {% endblock %}

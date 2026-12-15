@@ -281,7 +281,19 @@ class JobAdmin(admin.ModelAdmin):
         return actions
 
 
-admin.site.register(Customer)
+@admin.register(Customer)
+class CustomerAdmin(admin.ModelAdmin):
+    """Keep billing rates restricted while preserving ordinary customer administration."""
+    def get_fields(self, request, obj=None):
+        fields = ["name", "active"]
+        if request.user.is_active and request.user.is_superuser:
+            fields.append("customer_billing_rate")
+        return fields
+
+    def get_list_display(self, request):
+        if request.user.is_active and request.user.is_superuser:
+            return ("name", "active", "customer_billing_rate")
+        return ("name", "active")
 admin.site.register(Expense)
 
 @admin.register(PartEntry)
