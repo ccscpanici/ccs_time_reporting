@@ -17,7 +17,8 @@
   <body class="scheme-{{ ui_preferences.color_scheme|default:'default' }}">
     <nav class="navbar navbar-expand-lg app-navbar mb-4">
       <div class="container-fluid">
-        <a class="navbar-brand fw-bold" href="{% url 'timesheet_list' %}">
+        <a class="navbar-brand fw-bold" href="{% url 'home' %}"
+           aria-label="CCS Time Reporting, Home" title="Home"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>
           CCS Time Reporting
         </a>
 

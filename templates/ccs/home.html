@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+  <h1 class="h3 mb-0">Home</h1>
+  <div class="d-flex flex-wrap gap-2" aria-label="Time entry shortcuts">
+    <a class="btn btn-primary" href="{% url 'timesheet_today' %}">
+      <i class="bi bi-pencil-square me-1" aria-hidden="true"></i> Enter Time Today
+    </a>
+    <a class="btn btn-outline-primary" href="{% url 'timesheet_yesterday' %}">Yesterday</a>
+    <a class="btn btn-outline-primary" href="{% url 'timesheet_list' %}">
+      <i class="bi bi-calendar-week me-1" aria-hidden="true"></i> My Timesheets
+    </a>
+  </div>
+</div>
+
+<div class="row g-4 align-items-start">
+  <section class="col-lg-8" aria-labelledby="recent-updates-heading">
+    <div class="card shadow-sm rounded-4 border-0">
+      <div class="card-header bg-body-tertiary px-4 py-3">
+        <h2 class="h5 mb-0" id="recent-updates-heading">
+          <i class="bi bi-clock-history me-2" aria-hidden="true"></i>Recent Updates
+        </h2>
+      </div>
+      <div class="card-body p-4">
+        {% if latest_release %}
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <h3 class="h6 mb-0">{{ latest_release.heading }}</h3>
+            <span class="badge text-bg-success">Available now</span>
+          </div>
+          <ul class="list-unstyled mb-0">
+            {% for update in latest_release.updates %}
+              <li class="d-flex gap-3 {% if not forloop.first %}border-top pt-3 mt-3{% endif %}">
+                <i class="bi bi-check-circle-fill text-success mt-1" aria-hidden="true"></i>
+                <div>
+                  <h4 class="h6 mb-1">{{ update.title }}</h4>
+                  <p class="text-body-secondary mb-0">{{ update.description }}</p>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="text-body-secondary mb-0">No recent updates have been published.</p>
+        {% endif %}
+
+        {% if previous_releases %}
+          <h3 class="h6 border-top pt-4 mt-4 mb-3">Previous Updates</h3>
+          {% for release in previous_releases %}
+            <details class="border rounded-3 mb-2" {% if forloop.first %}open{% endif %}>
+              <summary class="fw-semibold px-3 py-2">{{ release.heading }}</summary>
+              <ul class="list-unstyled px-3 pb-3 mb-0">
+                {% for update in release.updates %}
+                  <li class="d-flex gap-3 {% if not forloop.first %}border-top pt-3 mt-3{% endif %}">
+                    <i class="bi bi-check-circle text-success mt-1" aria-hidden="true"></i>
+                    <div>
+                      <h4 class="h6 mb-1">{{ update.title }}</h4>
+                      <p class="text-body-secondary mb-0">{{ update.description }}</p>
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            </details>
+          {% endfor %}
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="col-lg-4" aria-labelledby="upcoming-improvements-heading">
+    <div class="card shadow-sm rounded-4 border-0">
+      <div class="card-header bg-body-tertiary px-4 py-3">
+        <h2 class="h5 mb-0" id="upcoming-improvements-heading">
+          <i class="bi bi-list-check me-2" aria-hidden="true"></i>Upcoming Improvements
+        </h2>
+      </div>
+      <div class="card-body p-4">
+        {% if in_progress_updates %}
+          <h3 class="h6 text-body-secondary mb-3">In progress</h3>
+          <ul class="list-unstyled mb-4">
+            {% for update in in_progress_updates %}
+              <li class="d-flex gap-2 {% if not forloop.first %}border-top pt-3 mt-3{% endif %}">
+                <i class="bi bi-arrow-repeat text-primary" aria-hidden="true"></i>
+                <span>{{ update }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if planned_updates %}
+          <h3 class="h6 text-body-secondary mb-3">Planned</h3>
+          <ul class="list-unstyled mb-0">
+            {% for update in planned_updates %}
+              <li class="d-flex gap-2 {% if not forloop.first %}border-top pt-3 mt-3{% endif %}">
+                <i class="bi bi-circle text-body-secondary" aria-hidden="true"></i>
+                <span>{{ update }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if not in_progress_updates and not planned_updates %}
+          <p class="text-body-secondary mb-0">No upcoming improvements are listed.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
