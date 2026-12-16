@@ -27,7 +27,11 @@
       {% endif %}
     </div>
     {% if timesheet.can_submit and timesheet.employee_id == request.user.id %}
-      <a class="btn btn-success" href="{% url 'timesheet_submit' timesheet.pk %}">Submit</a>
+      {% if missing_work_code_entries %}
+        <button class="btn btn-success" type="button" disabled>Submit</button>
+      {% else %}
+        <a class="btn btn-success" href="{% url 'timesheet_submit' timesheet.pk %}">Submit</a>
+      {% endif %}
     {% endif %}
     {% if timesheet.employee_id == request.user.id %}
     {% if pending_reopen_request %}
@@ -67,6 +71,7 @@
     {% endif %}
   </div>
 </div>
+{% include "timesheets/includes/work_code_submission_warning.html" %}
 {% if timesheet.rejection_reason %}
 <div class="alert alert-danger rounded-4 mb-4">
   <h2 class="h6 mb-2">Supervisor Rejection Notes</h2>
@@ -192,7 +197,7 @@
             <tr class="{% if not entry %}blank-timesheet-row{% endif %}">
               <td>{{ row.row_order }}</td>
               <td>{% if entry %}{{ entry.job_display }}{% else %}&nbsp;{% endif %}</td>
-              <td>{% if entry and entry.work_code %}{{ entry.work_code.code }}{% else %}&nbsp;{% endif %}</td>
+              <td{% if missing_work_code_entries and entry.missing_work_code %} class="table-warning"{% endif %}>{% if missing_work_code_entries and entry.missing_work_code %}Required{% elif entry and entry.work_code %}{{ entry.work_code.code }}{% else %}&nbsp;{% endif %}</td>
               <td class="text-end">{% if entry %}{{ entry.regular_hours }}{% else %}&nbsp;{% endif %}</td>
               <td class="text-end">{% if entry %}{{ entry.overtime_hours }}{% else %}&nbsp;{% endif %}</td>
               <td class="text-end">{% if entry %}{{ entry.doubletime_hours }}{% else %}&nbsp;{% endif %}</td>

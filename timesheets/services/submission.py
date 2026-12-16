@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 from ..models import Timesheet, TimesheetSubmissionArtifact
 from .exporter import build_submission_attachment
+from .work_code_validation import validate_timesheet_work_codes
 
 
 def create_timesheet_artifact(timesheet, created_by, export_format, *, submitted=False):
@@ -54,6 +55,8 @@ def submit_timesheet(timesheet, submitted_by):
         raise ValueError("Only draft, rejected, or reopened timesheets can be submitted.")
     if not timesheet.entries.exists():
         raise ValueError("Cannot submit an empty timesheet.")
+
+    validate_timesheet_work_codes(timesheet)
 
     from .mileage_validation import validate_timesheet_mileage
     validate_timesheet_mileage(timesheet)

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -86,6 +87,8 @@
       </div>
     </div>
   </div>
+
+  {% include "timesheets/includes/work_code_live_summary.html" %}
 
   <ul class="nav nav-tabs mb-3" id="todayTimesheetTabs" role="tablist">
 
@@ -229,25 +232,7 @@
                   </td>
 
                   <td>
-                    <select
-                      class="form-select form-select-sm work-code-select-compact"
-                      name="entry_{{ day.work_date|date:'Y-m-d' }}_{{ row.row_order }}_work_code"
-                    >
-
-                      <option value=""></option>
-
-                      {% for work_code in work_codes %}
-                        <option
-                          value="{{ work_code.pk }}"
-                          {% if entry and entry.work_code_id == work_code.pk %}selected{% endif %}
-                          data-code="{{ work_code.code }}"
-                          data-label="{{ work_code }}"
-                        >
-                          {{ work_code }}
-                        </option>
-                      {% endfor %}
-
-                    </select>
+                    {% include "timesheets/includes/work_code_field.html" %}
                   </td>
 
                   <td>
@@ -869,6 +854,8 @@
 
 </form>
 
+
+<script src="{% static 'js/work-code-validation.js' %}"></script>
 
 <script>
 (function compactWorkCodeSelects() {

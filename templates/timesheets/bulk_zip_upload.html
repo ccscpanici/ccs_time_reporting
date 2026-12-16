@@ -12,6 +12,8 @@
       For larger historical imports, copy the ZIP to the server and use the management command import.
     </div>
 
+    <p class="text-muted">If job hours are missing work codes, workbooks will be saved as drafts even if submitted or approved status is requested.</p>
+
     <form method="post" enctype="multipart/form-data">
       {% csrf_token %}
       <div class="mb-3">
