@@ -6,6 +6,8 @@ cd "$PROJECT_ROOT"
 
 python manage.py test \
     accounts \
+    absence \
+    ccs \
     jobgrid \
     reports \
     timesheets \

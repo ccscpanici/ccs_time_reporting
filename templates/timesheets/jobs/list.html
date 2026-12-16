@@ -69,7 +69,7 @@
     z-index: 6;
   }
 </style>
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex flex-wrap gap-3 justify-content-between align-items-center mb-3">
   <div>
     <h1 class="h3 mb-0">Jobs{% if year_filter and year_filter != "all" %} - {{ year_filter }}{% endif %}</h1>
     <p class="text-muted mb-0">
@@ -77,8 +77,9 @@
     </p>
   </div>
 
-  <div class="d-flex gap-2">
+  <div class="d-flex flex-wrap gap-2">
     {% if is_management_staff %}
+      <a class="btn btn-outline-primary" href="{% url 'recurring_jobs' %}">Recurring Jobs</a>
       <a class="btn btn-outline-warning" href="{% url 'invalid_job_cleanup' %}">
         Invalid Job Cleanup
       </a>

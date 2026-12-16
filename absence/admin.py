@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from absence.models import AbsenceArtifact, AbsenceRequest, AbsenceRequestDay, PTOAccount, PTOAccountChange, PTOImport, PTOImportRow
+from absence.models import CompanyHolidayOverride, AbsenceArtifact, AbsenceRequest, AbsenceRequestDay, PTOAccount, PTOAccountChange, PTOImport, PTOImportRow
 
 
 @admin.register(PTOAccount)
@@ -88,3 +88,13 @@ class AbsenceArtifactAdmin(admin.ModelAdmin):
     list_display = ("filename", "request", "generated_by", "generated_at")
     search_fields = ("filename", "request__employee__first_name", "request__employee__last_name")
     readonly_fields = ("generated_at", "sha256")
+
+
+
+@admin.register(CompanyHolidayOverride)
+class CompanyHolidayOverrideAdmin(admin.ModelAdmin):
+    """Manage annual observed dates and the company's floating holiday."""
+
+    list_display = ("year", "holiday", "observed_date")
+    list_filter = ("year", "holiday")
+    ordering = ("-year", "observed_date")

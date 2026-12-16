@@ -194,7 +194,15 @@ class EmployeeFinancialProfile(models.Model):
     annual_bonuses = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     other_annual_costs = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     include_in_overhead = models.BooleanField(default=True)
-    annual_working_hours = models.DecimalField(max_digits=8, decimal_places=2, default=2080)
+    annual_working_hours = models.DecimalField(
+        max_digits=8, decimal_places=2, default=2080,
+        verbose_name="Annual paid hours",
+        help_text="Total annual paid hours before the paid holiday allowance (e.g. 2,080).",
+    )
+    annual_paid_holiday_hours = models.DecimalField(
+        max_digits=8, decimal_places=2, default=96, db_default=96,
+        help_text="Paid non-working holiday hours; default 12 days × 8 hours. Adjust for individual schedules.",
+    )
     financial_configuration_complete = models.BooleanField(default=False, help_text="Confirm all employee cost assumptions have been reviewed.")
 
     class Meta:
@@ -204,7 +212,8 @@ class EmployeeFinancialProfile(models.Model):
             models.CheckConstraint(condition=models.Q(**{field + "__gte": 0}), name="acct_fin_" + {"annual_salary":"salary", "employer_payroll_taxes":"taxes", "annual_benefits":"benefits", "employer_401k":"401k", "annual_bonuses":"bonus", "other_annual_costs":"other"}[field] + "_gte0")
             for field in ("annual_salary", "employer_payroll_taxes", "annual_benefits", "employer_401k", "annual_bonuses", "other_annual_costs")
         ] + [
-            models.CheckConstraint(condition=models.Q(annual_working_hours__gt=0), name="acct_fin_hours_gt0")
+            models.CheckConstraint(condition=models.Q(annual_working_hours__gt=0), name="acct_fin_hours_gt0"),
+            models.CheckConstraint(condition=models.Q(annual_paid_holiday_hours__gte=0), name="acct_fin_holiday_hours_nonneg")
         ]
 
     def clean(self):
@@ -217,8 +226,19 @@ class EmployeeFinancialProfile(models.Model):
                 errors[field] = "Cannot be negative."
         if self.annual_working_hours is not None and self.annual_working_hours <= 0:
             errors["annual_working_hours"] = "Must be greater than zero."
+        if self.annual_paid_holiday_hours is not None:
+            if self.annual_paid_holiday_hours < 0:
+                errors["annual_paid_holiday_hours"] = "Cannot be negative."
+            elif self.annual_working_hours is not None and self.annual_paid_holiday_hours >= self.annual_working_hours:
+                errors["annual_paid_holiday_hours"] = "Must be less than annual paid hours."
         if errors:
             raise ValidationError(errors)
+
+    @property
+    def productive_annual_hours(self):
+        """Paid hours less the configured annual paid holiday allowance."""
+        from decimal import Decimal
+        return Decimal(self.annual_working_hours) - Decimal(self.annual_paid_holiday_hours)
 
     @property
     def direct_annual_cost(self):
@@ -241,7 +261,10 @@ class EmployeeFinancialProfile(models.Model):
 
     def burn_rate_on(self, on_date):
         from decimal import Decimal
-        return (self.total_annual_cost_on(on_date) / self.annual_working_hours).quantize(Decimal("0.01"))
+        if self.productive_annual_hours <= 0:
+            # Protect reports if a prior configuration cannot support this allowance.
+            return None
+        return (self.total_annual_cost_on(on_date) / self.productive_annual_hours).quantize(Decimal("0.01"))
 
     def __str__(self):
         return str(self.employee)

@@ -40,7 +40,20 @@ class ProjectProfitabilityTests(ReportViewTestBase):
         row = result["rows"][0]
         self.assertEqual(row["total_hours"], Decimal("8"))
         self.assertEqual(row["estimated_revenue"], Decimal("1200"))
-        self.assertEqual(row["labor_cost"], Decimal("400"))
+        self.assertEqual(row["labor_cost"], Decimal("419.36"))
+
+    def test_invalid_productive_hours_are_reported_as_incomplete(self):
+        employee_profile, _ = EmployeeProfile.objects.get_or_create(user=self.employee)
+        profile, _ = EmployeeFinancialProfile.objects.get_or_create(employee=employee_profile)
+        profile.annual_working_hours = Decimal("80")
+        profile.financial_configuration_complete = True
+        profile.save()
+        approved = self.make_timesheet(status=Timesheet.Status.APPROVED)
+        self.make_entry(approved, job_number="UNKNOWN", regular="8")
+        row = project_profitability(job_number="UNKNOWN")["rows"][0]
+        self.assertEqual(row["total_hours"], Decimal("8"))
+        self.assertIsNone(row["labor_cost"])
+        self.assertEqual(row["missing_cost_entries"], 1)
 
     def test_invalid_date_is_rejected(self):
         self.client.force_login(self.superuser)

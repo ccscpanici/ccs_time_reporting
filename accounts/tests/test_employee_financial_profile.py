@@ -51,7 +51,24 @@ class EmployeeFinancialProfileTests(TestCase):
         profile.annual_benefits = Decimal("10400")
         self.assertEqual(profile.direct_annual_cost, Decimal("114400"))
         self.assertEqual(profile.total_annual_cost_on(date(2026, 10, 1)), Decimal("118400.00"))
-        self.assertEqual(profile.burn_rate_on(date(2026, 10, 1)), Decimal("56.92"))
+        self.assertEqual(profile.burn_rate_on(date(2026, 10, 1)), Decimal("59.68"))
+
+    def test_holiday_allowance_and_productive_hours(self):
+        profile = self.profiles[0]
+        self.assertEqual(profile.annual_working_hours, Decimal("2080"))
+        self.assertEqual(profile.annual_paid_holiday_hours, Decimal("96"))
+        self.assertEqual(profile.productive_annual_hours, Decimal("1984"))
+        profile.annual_paid_holiday_hours = Decimal("80")
+        self.assertEqual(profile.productive_annual_hours, Decimal("2000"))
+        profile.annual_paid_holiday_hours = Decimal("0")
+        self.assertEqual(profile.productive_annual_hours, Decimal("2080"))
+        profile.annual_paid_holiday_hours = Decimal("-1")
+        with self.assertRaises(ValidationError):
+            profile.full_clean()
+        profile.annual_paid_holiday_hours = Decimal("2080")
+        with self.assertRaises(ValidationError):
+            profile.full_clean()
+        self.assertIsNone(profile.burn_rate_on(date(2026, 10, 1)))
 
     def test_validation(self):
         profile = self.profiles[0]

@@ -1,9 +1,11 @@
 from django.urls import path
 
 from absence import views
+from absence.holiday_views import company_holidays
 
 urlpatterns = [
     path("", views.absence_list, name="absence_list"),
+    path("holidays/", company_holidays, name="company_holidays"),
     path("new/", views.absence_create, name="absence_create"),
     path("<int:pk>/", views.absence_detail, name="absence_detail"),
     path("<int:pk>/edit/", views.absence_edit, name="absence_edit"),

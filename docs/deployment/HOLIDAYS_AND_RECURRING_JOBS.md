@@ -1,0 +1,113 @@
+# Company holidays and recurring support jobs
+
+Release base: b8666fa620d0dda3a3f8c71c793fb3251b739e7c
+
+## Holiday calendar
+
+Open Company Holidays from Home or the Absence menu. Select the calendar year.
+The ten company-wide holidays are calculated automatically. A weekend's
+observed date remains unset until an administrator selects it. Under
+Django Admin > Absence > Company holiday observed dates, add an entry with
+the holiday's nominal year, holiday name, and observed date. The calendar
+also has a yearly floating holiday (date to be determined until configured).
+Each employee can see only their own birthday, not the original birth year
+or other employees' birthdays. A weekend or Feb. 29 in a non-leap year
+does not invent a birthday observance.
+
+This is an informational calendar. No time entries, absence requests, PTO
+balances, reimbursements, or emails are automatically created or changed.
+
+## Employee financial profiles
+
+Annual paid hours retains the existing annual_working_hours field and its
+values. The new annual paid holiday hours field defaults to 96 (12 paid
+days at 8 hours each, including birthday and floating holiday). The allowance
+is editable by the superuser for individual schedules. It remains independent
+of the observed date, including holidays whose dates are not yet set.
+No vacation or sick leave allowance is subtracted by this change.
+
+Productive annual hours = annual paid hours - annual paid holiday hours.
+Default: 2080 - 96 = 1984. Burn rate = direct annual employee cost plus allocated
+annual overhead, divided by productive annual hours. Current profitability
+estimates use this new cost denominator; historical timesheet records and
+actual payroll are untouched. If an older profile has annual paid hours
+less than or equal to its allowance, the rate is unavailable and the report
+flags incomplete costs rather than reporting an invalid rate. Correct
+that profile in the restricted financial admin.
+
+## Recurring job configuration
+
+In Django Admin > Timesheets > Recurring job series, create a configuration
+for each desired support series. Suggested prefixes from the requested
+list: MCM, MCK, MCW, MCP, SCL, DSC, NDC, and NDN if applicable.
+
+Select the exact existing customer, enter the intended description and
+optional job type, work type and location. Use literal descriptions, or
+optional tokens {month}, {year}, and {mm}. For example, "Monthly Support -
+{month} {year}" becomes "Monthly Support - January 2027". Series are disabled
+by default until explicitly enabled. There are no automatically seeded
+customer assignments, descriptions or enabled series.
+
+Management Staff and superusers can open Jobs > Recurring Jobs, select
+the year, and preview all 12 monthly job numbers for each enabled series.
+Use the confirmation checkbox and Run Now to create missing jobs. A changed
+or expired preview requires renewed review. Jobs are created active;
+existing records (including inactive and case-variant job numbers) are
+never overwritten. Inactive customers and overlong descriptions block
+the affected new jobs. Repeating a generation skips existing jobs.
+Normal employees and ordinary supervisors cannot access the action.
+
+## Manual and scheduled generation
+
+The management command previews by default:
+```bash
+venv/bin/python manage.py generate_recurring_jobs --year 2027
+```
+It creates jobs only with explicit --apply. Use the correct environment and
+database; a production invocation should use --expected-database
+ccs_time_reporting and a demo PostgreSQL invocation should use
+--expected-database ccs_time_reporting_demo. The optional guard verifies
+the configured and actual connected database.
+
+The included systemd service and timer are **installation templates only**.
+Do not copy or enable them on the production host during development.
+Once the production release is approved, migrations are applied, all
+desired series are configured and previews reviewed, install the units
+in /etc/systemd/system/, run systemctl daemon-reload, and enable/start
+the timer. The timer is configured for January 1 at 12:05 AM Central
+time and is persistent so systemd can catch up after downtime. Enabling
+a persistent timer can trigger a missed run; confirm the calendar and
+series before enabling. Do not start the service until actual generation
+is intended. The service checks the production DB name and creates
+jobs for the current local calendar year only.
+
+Review status and output with systemctl list-timers and journalctl for
+ccs_time_reporting_recurring_jobs.service. Scheduled generation can be
+disabled without altering jobs by stopping and disabling the timer.
+If a series is enabled after the scheduled run, manually preview the
+selected year and Run Now.
+
+## Test/rollout
+
+Apply to the weekly test repository first. The three additive migrations
+are absence.0003_companyholidayoverride, accounts.0010_paid_holiday_hours,
+and timesheets.0026_recurringjobseries. No dependency changes.
+Use the SQLite test_settings suite for automated tests and the isolated
+PostgreSQL demo database for migration/interactive review. Back up the
+database before migrations, confirm the actual connection, and do not
+restart production services for the demo deployment.
+
+Verify:
+- Holiday schedule for 2026 and 2027, including weekend and floating dates.
+- Admin-only editing and birthday privacy; no timesheet/PTO side effects.
+- Financial profile displays 2080 / 96 / 1984 for default values.
+- Job preview is non-mutating; generate one series and rerun it to verify
+  duplicates are skipped. Test with an existing job before generation.
+- A stale preview will not generate jobs; ordinary employee access is denied.
+- Home lists both features as recent updates and search remains planned last.
+
+For a code-only rollback, the new financial field includes a PostgreSQL
+database default for writes from legacy code. The new tables are additive.
+Do not reverse or drop migrations on production without a separate
+data-preserving rollback review and backup, particularly once holiday
+overrides or recurring series have been configured.

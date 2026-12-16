@@ -12,6 +12,25 @@ RELEASE_NOTES = (
         "heading": "Latest release",
         "updates": (
             {
+                "title": "Company holiday calendar",
+                "description": (
+                    "View the annual company holiday schedule, observed dates and your birthday "
+                    "from Home or the Absence menu. Holiday dates do not automatically modify your timesheet."
+                ),
+            },
+            {
+                "title": "Recurring job number generation",
+                "description": (
+                    "Management can preview and generate monthly support jobs for configured customer "
+                    "series, without changing existing jobs."
+                ),
+            },
+        ),
+    },
+    {
+        "heading": "December 16, 2026",
+        "updates": (
+            {
                 "title": "Work code validation",
                 "description": (
                     "Job entries with hours now require a work code before submission. "
@@ -26,11 +45,6 @@ RELEASE_NOTES = (
                     "to your timesheets in one place."
                 ),
             },
-        ),
-    },
-    {
-        "heading": "December 16, 2026",
-        "updates": (
             {
                 "title": "Weekly expense totals",
                 "description": (
@@ -80,6 +94,4 @@ IN_PROGRESS_UPDATES = ()
 
 PLANNED_UPDATES = (
     "Improved time-entry search and filtering",
-    "Company holiday calendar",
-    "Recurring job number generation",
 )

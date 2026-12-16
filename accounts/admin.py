@@ -102,7 +102,14 @@ class CompanyOverheadAdmin(admin.ModelAdmin):
 class EmployeeFinancialProfileAdmin(admin.ModelAdmin):
     """Compensation and burn-rate administration: superusers only."""
 
-    list_display = ("employee", "annual_salary", "include_in_overhead", "annual_working_hours", "financial_configuration_complete", "current_burn_rate")
+    list_display = ("employee", "annual_salary", "include_in_overhead", "annual_working_hours", "annual_paid_holiday_hours", "productive_hours", "financial_configuration_complete", "current_burn_rate")
+    readonly_fields = ("productive_hours",)
+
+    @admin.display(description="Annual productive hours")
+    def productive_hours(self, obj):
+        if obj and obj.annual_working_hours is not None and obj.annual_paid_holiday_hours is not None:
+            return obj.productive_annual_hours
+        return None
     list_select_related = ("employee", "employee__user")
     search_fields = ("employee__user__first_name", "employee__user__last_name", "employee__user__username")
     list_filter = ("include_in_overhead", "employee__user__is_active")
