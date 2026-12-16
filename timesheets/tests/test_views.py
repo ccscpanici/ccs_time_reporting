@@ -10,7 +10,7 @@ from django.utils import timezone
 from .base import AppTestCase
 
 from accounts.models import EmployeeProfile
-from timesheets.models import EmailJob, TimeEntry, Timesheet, TimesheetReopenRequest
+from timesheets.models import EmailJob, TimeEntry, Timesheet, TimesheetReopenRequest, WorkCode
 
 
 User = get_user_model()
@@ -185,6 +185,8 @@ class TimesheetSubmissionTests(TimesheetViewTestBase):
     def test_owner_can_submit_nonempty_draft(self, send_email):
         """Verify that owner can submit nonempty draft."""
         timesheet = self.make_timesheet(with_entry=True)
+        code, _ = WorkCode.objects.get_or_create(code="1800", defaults={"description": "Test code"})
+        timesheet.entries.update(work_code=code)
         self.client.force_login(self.employee)
 
         response = self.client.post(reverse("timesheet_submit", args=[timesheet.pk]))

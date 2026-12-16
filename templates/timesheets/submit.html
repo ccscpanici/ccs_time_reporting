@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
 <h1 class="h3 mb-3">Submit week of {{ timesheet.week_start }}</h1>
+{% include "timesheets/includes/work_code_submission_warning.html" %}
 <div class="card shadow-sm border-0 rounded-4">
   <div class="card-body">
     <p class="text-muted">Submitting will timestamp the timesheet and notify the appropriate parties.</p>
     <form method="post" action="{% url 'timesheet_submit' timesheet.pk %}" target="_self">
       {% csrf_token %}
-      {% if timesheet.can_submit %}
+      {% if timesheet.can_submit and not missing_work_code_entries %}
         <button type="submit" class="btn btn-primary">Submit</button>
       {% else %}
         <button type="submit" class="btn btn-primary" disabled>Submit</button>

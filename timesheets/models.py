@@ -621,11 +621,23 @@ class TimeEntry(models.Model):
     @property
     def job_display(self):
         """Provide the job display operation for this module."""
-        if self.job_number:
-            return self.job_number
+        job_number = (self.job_number or "").strip()
+        if job_number:
+            return job_number
         if self.job_id:
             return self.job.job_number
         return ""
+
+    @property
+    def missing_work_code(self):
+        """Job-related hours require a work code when submitting, not when saving."""
+        return (
+            self.work_code_id is None
+            and bool(self.job_id or (self.job_number or "").strip())
+            and any(hours > 0 for hours in (
+                self.regular_hours, self.overtime_hours, self.doubletime_hours,
+            ))
+        )
 
 
 class Expense(models.Model):

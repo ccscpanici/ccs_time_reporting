@@ -97,6 +97,8 @@ class Command(BaseCommand):
                             user,
                             mark_submitted=submitted,
                             mark_approved=approved,
+                            # Trusted server-side archive import preserves historical statuses.
+                            historical_import=True,
                         )
 
                         imported += 1

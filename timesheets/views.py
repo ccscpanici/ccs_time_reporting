@@ -21,6 +21,7 @@ from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.db import transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import Coalesce
 from .forms import ActiveProjectForm, JobForm, JobListImportForm, TimesheetBulkZipImportForm, TimesheetCreateForm, TimesheetDeleteForm, TimesheetImportForm, TimesheetReopenForm, TimesheetRejectForm, TimesheetSubmitForm, TimesheetReopenRequestForm
@@ -33,6 +34,9 @@ from .services.job_importer import apply_job_import, preview_job_import
 from .services.email_queue import queue_email_job
 from .services.receipts_pdf import build_receipts_pdf_bytes, receipts_pdf_filename
 from .services.submission import create_timesheet_artifact, submit_timesheet
+from .services.work_code_validation import (
+    MissingWorkCodeError, missing_work_code_entries, validate_timesheet_work_codes,
+)
 from .services.status import approve_timesheet, mark_timesheet_exported_to_quickbooks, mark_timesheet_invoiced, reopen_timesheet, reject_timesheet
 from .services.exporter import TEMPLATE_PATH, _write_employee_header, build_submission_attachment
 from openpyxl import load_workbook
@@ -199,10 +203,19 @@ def _safe_zip_members(zip_file):
 
 
 
-def _apply_bulk_import_status(timesheet, user, *, mark_submitted=False, mark_approved=False):
-    """Apply optional submitted/approved state after a bulk import."""
+@transaction.atomic
+def _apply_bulk_import_status(
+    timesheet, user, *, mark_submitted=False, mark_approved=False, historical_import=False,
+):
+    """Apply optional imported status; only the server's historical command may bypass the new rule."""
     if not mark_submitted and not mark_approved:
         return timesheet
+
+    timesheet = Timesheet.objects.select_for_update().get(pk=timesheet.pk)
+    if not timesheet.can_submit:
+        raise ValueError("Only editable imported timesheets can change submission status.")
+    if not historical_import:
+        validate_timesheet_work_codes(timesheet)
 
     now = timezone.now()
     update_fields = ["status", "updated_at"]
@@ -264,20 +277,24 @@ def _run_bulk_import_job(job_id, mark_submitted=False, mark_approved=False):
                         # must still exist; only Draft imports require it to be active.
                         require_active_jobs = not (mark_submitted or mark_approved)
 
-                        timesheet = import_timesheet_upload(
-                            upload,
-                            require_active_jobs=require_active_jobs,
-                        )
-
-                        _apply_bulk_import_status(
-                            timesheet,
-                            job.employee,
-                            mark_submitted=mark_submitted,
-                            mark_approved=mark_approved,
-                        )
-
-                        result["status"] = "imported"
-                        result["message"] = upload.message or f"Imported week of {timesheet.week_start}."
+                        with transaction.atomic():
+                            timesheet = import_timesheet_upload(
+                                upload,
+                                require_active_jobs=require_active_jobs,
+                            )
+                            result["status"] = "imported"
+                            result["message"] = upload.message or f"Imported week of {timesheet.week_start}."
+                            try:
+                                _apply_bulk_import_status(
+                                    timesheet,
+                                    job.employee,
+                                    mark_submitted=mark_submitted,
+                                    mark_approved=mark_approved,
+                                )
+                            except MissingWorkCodeError as exc:
+                                # Keep the successfully imported hours as a draft.
+                                # Neither web import option may bypass submission validation.
+                                result["message"] += f" Kept as Draft. {exc}"
 
                         job.imported_files += 1
 
@@ -793,6 +810,10 @@ def _timesheet_review_context(request, timesheet):
         "weekly_expenses": weekly_expenses,
         "can_approve_this_timesheet": can_approve_timesheet(request.user, timesheet),
         "weekly_total_hours": weekly_total_hours,
+        "missing_work_code_entries": (
+            missing_work_code_entries(timesheet)
+            if timesheet.can_submit and timesheet.employee_id == request.user.pk else []
+        ),
         "pending_reopen_request": pending_reopen_request,
         "history": history,
     }
@@ -1020,9 +1041,12 @@ def _save_timesheet_day_from_post(request, timesheet, work_date):
 
 
 @login_required
+@transaction.atomic
 def timesheet_edit(request, pk):
     """Handle the timesheet edit request and enforce the workflow rules for this operation."""
-    timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
+    # Serialize editable writes with the submission service's parent-row lock.
+    sheets = Timesheet.objects.select_for_update() if request.method == "POST" else Timesheet.objects
+    timesheet = get_object_or_404(sheets, pk=pk, employee=request.user, deleted_at__isnull=True)
     if not timesheet.can_edit:
         messages.error(request, "Only draft, rejected, or reopened timesheets can be edited.")
         return redirect(timesheet)
@@ -1066,11 +1090,12 @@ def timesheet_edit(request, pk):
     })
 
 
+@transaction.atomic
 def _timesheet_day_entry(request, target_date, page_title):
     """Create/open a week timesheet and edit one target date."""
     week_start = sunday_for(target_date)
 
-    timesheet, created = Timesheet.objects.get_or_create(
+    timesheet, created = Timesheet.objects.select_for_update().get_or_create(
         employee=request.user,
         week_start=week_start,
         defaults={
@@ -1150,13 +1175,14 @@ def _timesheet_day_entry(request, target_date, page_title):
 
 @login_required
 @require_POST
+@transaction.atomic
 def timesheet_autosave(request):
     """Handle the timesheet autosave request and enforce the workflow rules for this operation."""
     timesheet_id = request.POST.get("timesheet_id")
 
     if timesheet_id:
         timesheet = get_object_or_404(
-            Timesheet,
+            Timesheet.objects.select_for_update(),
             pk=timesheet_id,
             employee=request.user,
             deleted_at__isnull=True,
@@ -1174,7 +1200,7 @@ def timesheet_autosave(request):
 
         week_start = sunday_for(target_date)
 
-        timesheet, created = Timesheet.objects.get_or_create(
+        timesheet, created = Timesheet.objects.select_for_update().get_or_create(
             employee=request.user,
             week_start=week_start,
             defaults={
@@ -1969,7 +1995,10 @@ def timesheet_submit(request, pk):
         )
         return redirect("timesheet_submitted", pk=submitted_timesheet.pk)
 
-    return render(request, "timesheets/submit.html", {"timesheet": timesheet})
+    return render(request, "timesheets/submit.html", {
+        "timesheet": timesheet,
+        "missing_work_code_entries": missing_work_code_entries(timesheet),
+    })
 
 
 @login_required

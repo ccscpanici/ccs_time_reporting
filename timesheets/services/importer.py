@@ -655,7 +655,7 @@ def import_timesheet_upload(
     """Import timesheet upload data while enforcing the application business rules."""
     path = upload.uploaded_file.path
     week_start = parse_week_start(path)
-    timesheet, _ = Timesheet.objects.get_or_create(
+    timesheet, _ = Timesheet.objects.select_for_update().get_or_create(
         employee=upload.employee,
         week_start=week_start,
         defaults={"entries_per_day": 5, "template_entries_per_day": 5, "mileage_rate": MileageRate.rate_for_date(week_start), "overnight_rate": OvernightRate.rate_for_date(week_start)},

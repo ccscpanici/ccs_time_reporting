@@ -1,0 +1,12 @@
+{% if missing_work_code_entries %}
+<div class="alert alert-warning rounded-4 mb-3" role="alert">
+  <strong>Work codes required before submission.</strong>
+  <p class="mb-2">Your entries are saved. Select a work code for the following job entries before submitting:</p>
+  <ul class="mb-2">
+    {% for entry in missing_work_code_entries %}
+      <li>{{ entry.work_date|date:"l m/d/Y" }}, row {{ entry.row_order }} — {{ entry.job_display }}</li>
+    {% endfor %}
+  </ul>
+  <a class="alert-link" href="{% url 'timesheet_edit' timesheet.pk %}">Edit timesheet</a>
+</div>
+{% endif %}
