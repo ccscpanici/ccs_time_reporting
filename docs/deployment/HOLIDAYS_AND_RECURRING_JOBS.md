@@ -69,23 +69,28 @@ ccs_time_reporting and a demo PostgreSQL invocation should use
 --expected-database ccs_time_reporting_demo. The optional guard verifies
 the configured and actual connected database.
 
-The included systemd service and timer are **installation templates only**.
-Do not copy or enable them on the production host during development.
-Once the production release is approved, migrations are applied, all
-desired series are configured and previews reviewed, install the units
-in /etc/systemd/system/, run systemctl daemon-reload, and enable/start
-the timer. The timer is configured for January 1 at 12:05 AM Central
-time and is persistent so systemd can catch up after downtime. Enabling
-a persistent timer can trigger a missed run; confirm the calendar and
-series before enabling. Do not start the service until actual generation
-is intended. The service checks the production DB name and creates
-jobs for the current local calendar year only.
+Automatic generation is opt-in per enabled series. Set Auto Generate and
+Auto Generate Date to the first day of the first month to generate. The
+processor creates only the scheduled month, preserves existing jobs, and
+advances the date after success. Missed months are processed in order, up
+to 12 per series per execution. Blocked months retain their date and retry.
+The admin shows the latest attempt, success, status and message. Unexpected
+transaction failures are logged to the journal and leave the date unchanged.
+Manual annual generation remains available and does not change the schedule.
 
-Review status and output with systemctl list-timers and journalctl for
-ccs_time_reporting_recurring_jobs.service. Scheduled generation can be
-disabled without altering jobs by stopping and disabling the timer.
-If a series is enabled after the scheduled run, manually preview the
-selected year and Run Now.
+The included systemd units are installation templates only. Do not install
+on production until the new migration 0027 is applied, configuration is
+reviewed and testing is approved. The timer checks every 15 minutes Central
+time, with persistent catch-up. The command writes due jobs immediately:
+
+```bash
+venv/bin/python manage.py process_recurring_jobs --expected-database ccs_time_reporting_demo
+```
+
+Use the demo environment for this command during testing. The production
+unit specifies the production database. Review journalctl for the service;
+failed schedules produce a nonzero exit status. Stop and disable the timer
+to suspend automatic generation. Existing jobs are not removed.
 
 ## Test/rollout
 

@@ -6,6 +6,7 @@ import re
 from django.conf import settings
 from django.db import models
 from django.core.validators import RegexValidator
+from django.core.exceptions import ValidationError
 from django.urls import reverse
 from djmoney.models.fields import MoneyField
 from djmoney.money import Money
@@ -266,6 +267,13 @@ class RecurringJobSeries(models.Model):
     location = models.CharField(max_length=255, blank=True)
     enabled = models.BooleanField(default=False, help_text="Only enabled series generate jobs.")
 
+    auto_generate = models.BooleanField(default=False, db_default=False)
+    auto_generate_date = models.DateField(null=True, blank=True, help_text="Next month to generate; must be the first of the month.")
+    last_auto_generation = models.DateTimeField(null=True, blank=True, editable=False)
+    last_generation_attempt = models.DateTimeField(null=True, blank=True, editable=False)
+    last_generation_status = models.CharField(max_length=20, default="never", db_default="never", editable=False, choices=[("never", "Never Run"), ("success", "Success"), ("failed", "Failed")])
+    last_generation_message = models.TextField(blank=True, default="", db_default="", editable=False)
+
     class Meta:
         ordering = ["prefix"]
         verbose_name_plural = "Recurring job series"
@@ -275,6 +283,14 @@ class RecurringJobSeries(models.Model):
                 name="ts_recurring_job_uppercase_prefix",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        due = self.auto_generate_date
+        if self.auto_generate and not due:
+            raise ValidationError({"auto_generate_date": "Select the first month to generate."})
+        if due and (due.day != 1 or not 2000 <= due.year <= 2099):
+            raise ValidationError({"auto_generate_date": "Choose the first of a month from 2000 to 2099."})
 
     def clean_fields(self, exclude=None):
         self.prefix = (self.prefix or "").strip().upper()

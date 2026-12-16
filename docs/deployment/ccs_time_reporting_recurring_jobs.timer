@@ -1,8 +1,8 @@
 [Unit]
-Description=Generate CCS recurring jobs annually on January 1
+Description=Check CCS recurring job schedules every 15 minutes
 
 [Timer]
-OnCalendar=*-01-01 00:05:00 America/Chicago
+OnCalendar=*-*-* *:00,15,30,45:00 America/Chicago
 Persistent=true
 Unit=ccs_time_reporting_recurring_jobs.service
 
