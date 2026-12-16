@@ -416,3 +416,60 @@ class AbsenceArtifact(models.Model):
     def path(self):
         """Provide the path operation for this module."""
         return Path(self.file_path)
+
+
+class CompanyHolidayOverride(models.Model):
+    """A yearly company holiday's observed date, including the floating holiday.
+
+    Standard dates are calculated by the holiday calendar service. Only
+    administrator-selected observed dates are stored here.
+    """
+
+    class Holiday(models.TextChoices):
+        NEW_YEAR = "new_years_day", "New Year's Day"
+        GOOD_FRIDAY = "good_friday", "Good Friday"
+        MEMORIAL_DAY = "memorial_day", "Memorial Day"
+        INDEPENDENCE_DAY = "independence_day", "Independence Day"
+        LABOR_DAY = "labor_day", "Labor Day"
+        THANKSGIVING = "thanksgiving", "Thanksgiving Day"
+        AFTER_THANKSGIVING = "day_after_thanksgiving", "Day After Thanksgiving"
+        CHRISTMAS_EVE = "christmas_eve", "Christmas Eve"
+        CHRISTMAS = "christmas_day", "Christmas Day"
+        NEW_YEARS_EVE = "new_years_eve", "New Year's Eve"
+        FLOATING = "floating", "Yearly Floating Holiday"
+
+    year = models.PositiveSmallIntegerField(
+        help_text="Calendar year to which this holiday belongs.",
+    )
+    holiday = models.CharField(max_length=32, choices=Holiday.choices)
+    observed_date = models.DateField(help_text="The actual company-observed date, including a neighboring year if needed.")
+
+    class Meta:
+        ordering = ("-year", "observed_date")
+        verbose_name = "Company holiday observed date"
+        verbose_name_plural = "Company holiday observed dates"
+        constraints = [
+            models.UniqueConstraint(fields=["year", "holiday"], name="absence_unique_yearly_holiday"),
+            models.CheckConstraint(condition=models.Q(year__gte=2000, year__lte=2099), name="absence_holiday_year_range"),
+        ]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from datetime import date, timedelta
+
+        if self.year is None or not 2000 <= self.year <= 2099:
+            raise ValidationError({"year": "Choose a year between 2000 and 2099."})
+        if self.observed_date:
+            if self.holiday == self.Holiday.FLOATING:
+                valid = self.observed_date.year == self.year
+            else:
+                valid = (
+                    date(self.year, 1, 1) - timedelta(days=7)
+                    <= self.observed_date
+                    <= date(self.year, 12, 31) + timedelta(days=7)
+                )
+            if not valid:
+                raise ValidationError({"observed_date": "Choose a date within this holiday year (or immediately adjacent for fixed holidays)."})
+
+    def __str__(self):
+        return f"{self.get_holiday_display()} {self.year}"

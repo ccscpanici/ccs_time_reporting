@@ -68,11 +68,15 @@ def project_profitability(*, start=None, end=None, job_number=None):
         hours = entry.total_hours
         row["total_hours"] += hours
         row["billable_hours"] += hours
-        if profile is None or not profile.financial_configuration_complete:
+        rate = (
+            profile.burn_rate_on(entry.work_date)
+            if profile and profile.financial_configuration_complete else None
+        )
+        if rate is None:
             row["missing_cost_entries"] += 1
             row["missing_employee_ids"].add(entry.timesheet.employee_id)
         else:
-            row["labor_cost"] += hours * profile.burn_rate_on(entry.work_date)
+            row["labor_cost"] += hours * rate
         if job is None or job.customer_id is None:
             row["missing_rate_entries"] += 1
         else:

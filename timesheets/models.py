@@ -5,6 +5,7 @@ from decimal import Decimal
 import re
 from django.conf import settings
 from django.db import models
+from django.core.validators import RegexValidator
 from django.urls import reverse
 from djmoney.models.fields import MoneyField
 from djmoney.money import Money
@@ -243,6 +244,48 @@ class Job(models.Model):
     def __str__(self):
         """Provide the str operation for this module."""
         return self.search_display
+
+
+class RecurringJobSeries(models.Model):
+    """Administrator configuration for one monthly support-job series."""
+
+    prefix = models.CharField(
+        max_length=12, unique=True,
+        validators=[RegexValidator(r"^[A-Z]{1,12}\Z", "Use uppercase letters only.")],
+        help_text="Customer prefix, e.g. SCL. Jobs are generated as PREFIXYYMM.",
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="recurring_job_series",
+    )
+    description = models.CharField(
+        max_length=255,
+        help_text="Job description; optional tokens: {month}, {year}, {mm}.",
+    )
+    job_type = models.CharField(max_length=100, blank=True)
+    work_type = models.CharField(max_length=100, blank=True)
+    location = models.CharField(max_length=255, blank=True)
+    enabled = models.BooleanField(default=False, help_text="Only enabled series generate jobs.")
+
+    class Meta:
+        ordering = ["prefix"]
+        verbose_name_plural = "Recurring job series"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(prefix__regex=r"^[A-Z]{1,12}$"),
+                name="ts_recurring_job_uppercase_prefix",
+            ),
+        ]
+
+    def clean_fields(self, exclude=None):
+        self.prefix = (self.prefix or "").strip().upper()
+        super().clean_fields(exclude=exclude)
+
+    def save(self, *args, **kwargs):
+        self.prefix = (self.prefix or "").strip().upper()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.prefix} — {self.customer}"
 
 
 class JobListImport(models.Model):

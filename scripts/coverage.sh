@@ -8,6 +8,8 @@ python -m coverage erase
 
 python -m coverage run manage.py test \
     accounts \
+    absence \
+    ccs \
     jobgrid \
     reports \
     timesheets \

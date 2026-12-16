@@ -101,22 +101,33 @@ class SupervisorHistoryTests(TestCase):
         from tempfile import TemporaryDirectory
         from django.core.files.uploadedfile import SimpleUploadedFile
         from timesheets.models import TimesheetReceipt
+
         with TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
             receipt = TimesheetReceipt.objects.create(timesheet=self.submitted, uploaded_by=self.employee,
                 original_filename="receipt.pdf", file=SimpleUploadedFile("receipt.pdf", b"receipt"))
+
             url = reverse("timesheet_receipt_download", args=[receipt.pk])
+
             self.client.force_login(self.supervisor)
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
+
+            # Consuming the streaming content automatically closes the
+            # response through Django's test client.
+            # Do not manually call response.close() afterward because
+            # it can close the database connection during TestCase.
             self.assertEqual(b"".join(response.streaming_content), b"receipt")
-            response.close()
+
             review = self.client.get(reverse("timesheet_supervisor_review", args=[self.submitted.pk]))
             self.assertContains(review, url)
             self.assertNotContains(review, "Request Reopen")
+
             self.assertEqual(self.client.get(reverse("timesheet_edit", args=[self.submitted.pk])).status_code, 404)
             self.assertEqual(self.client.post(reverse("timesheet_receipt_delete", args=[receipt.pk])).status_code, 404)
+
             self.client.force_login(self.other)
             self.assertEqual(self.client.get(url).status_code, 404)
+
             self.supervisor.groups.clear()
             Group.objects.get_or_create(name="ProjectManagers")[0].user_set.add(self.supervisor)
             self.client.force_login(self.supervisor)

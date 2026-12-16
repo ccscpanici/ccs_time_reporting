@@ -1,0 +1,10 @@
+[Unit]
+Description=Generate CCS recurring jobs annually on January 1
+
+[Timer]
+OnCalendar=*-01-01 00:05:00 America/Chicago
+Persistent=true
+Unit=ccs_time_reporting_recurring_jobs.service
+
+[Install]
+WantedBy=timers.target

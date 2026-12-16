@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from .recurring_jobs_views import recurring_jobs
 
 urlpatterns = [
     path("", views.timesheet_list, name="timesheet_list"),
@@ -25,6 +26,7 @@ urlpatterns = [
     path("active-projects/<int:pk>/remove/", views.active_project_remove, name="active_project_remove"),
     path("active-projects/<int:pk>/details/", views.active_project_detail, name="active_project_detail"),
     path("jobs/", views.job_list, name="job_list"),
+    path("jobs/recurring/", recurring_jobs, name="recurring_jobs"),
     path("jobs/create/", views.job_create, name="job_create"),
     path("jobs/import/", views.job_import, name="job_import"),
     path("jobs/import/<int:pk>/", views.job_import_preview, name="job_import_preview"),

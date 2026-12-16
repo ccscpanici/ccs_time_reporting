@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+  <div>
+    <h1 class="h3 mb-1">Company Holidays</h1>
+    <p class="text-body-secondary mb-0">Annual CCS holiday calendar, including your own birthday.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if can_configure %}
+      <a class="btn btn-outline-primary" href="{% url 'admin:absence_companyholidayoverride_changelist' %}">Manage Observed Dates</a>
+    {% endif %}
+    <a class="btn btn-outline-secondary" href="{% url 'absence_list' %}">My Absence Requests</a>
+  </div>
+</div>
+<div class="card shadow-sm border-0 rounded-4 mb-4">
+  <div class="card-header bg-body-tertiary p-3">
+    <form method="get" class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+      <div class="d-flex gap-2 align-items-center">
+        {% if previous_year %}<a class="btn btn-outline-secondary" href="?year={{ previous_year }}" aria-label="Previous year"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>{% endif %}
+        <h2 class="h4 mb-0">{{ year }}</h2>
+        {% if next_year %}<a class="btn btn-outline-secondary" href="?year={{ next_year }}" aria-label="Next year"><i class="bi bi-chevron-right" aria-hidden="true"></i></a>{% endif %}
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <label class="form-label mb-0" for="year">Year</label>
+        <input class="form-control" style="width: 7rem;" type="number" name="year" id="year" min="{{ min_year }}" max="{{ max_year }}" value="{{ year }}" required>
+        <button class="btn btn-primary" type="submit">View</button>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th scope="col">Holiday</th><th scope="col">Calendar Date</th><th scope="col">Observed Date</th></tr></thead>
+      <tbody>
+      {% for holiday in holidays %}
+        <tr>
+          <th scope="row" class="fw-semibold">
+            {{ holiday.name }}
+            {% if holiday.personal %}<span class="badge bg-body-secondary text-body ms-1">Personal</span>{% endif %}
+          </th>
+          <td>{% if holiday.actual_date %}{{ holiday.actual_date|date:"D, M j, Y" }}{% else %}—{% endif %}</td>
+          <td>
+            {% if holiday.observed_date %}
+              {{ holiday.observed_date|date:"D, M j, Y" }}
+              {% if holiday.observed_date == today %}<span class="badge text-bg-success ms-1">Today</span>{% endif %}
+            {% else %}
+              <span class="text-body-secondary">{{ holiday.note|default:"To be determined" }}</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer text-body-secondary small">
+    Observed dates can be adjusted by an administrator. This calendar does not change timesheets or PTO balances automatically.
+  </div>
+</div>
+{% endblock %}

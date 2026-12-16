@@ -3,11 +3,14 @@
 {% block content %}
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
   <h1 class="h3 mb-0">Home</h1>
-  <div class="d-flex flex-wrap gap-2" aria-label="Time entry shortcuts">
+  <div class="d-flex flex-wrap gap-2" aria-label="Home shortcuts">
     <a class="btn btn-primary" href="{% url 'timesheet_today' %}">
       <i class="bi bi-pencil-square me-1" aria-hidden="true"></i> Enter Time Today
     </a>
     <a class="btn btn-outline-primary" href="{% url 'timesheet_yesterday' %}">Yesterday</a>
+    <a class="btn btn-outline-primary" href="{% url 'company_holidays' %}">
+      <i class="bi bi-calendar-event me-1" aria-hidden="true"></i> Company Holidays
+    </a>
     <a class="btn btn-outline-primary" href="{% url 'timesheet_list' %}">
       <i class="bi bi-calendar-week me-1" aria-hidden="true"></i> My Timesheets
     </a>

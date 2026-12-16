@@ -8,6 +8,7 @@ from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils import timezone
 from .models import ApprovalNotificationRecipient, Customer, DescriptionPrefix, EmailConfiguration, Expense, Job, MileageRate, OvernightRate, PartEntry, TimeEntry, Timesheet, TimesheetImport, TimesheetReceipt, TimesheetSubmissionArtifact, TimesheetSubmissionRecipient, WorkCode, TimesheetReopenRequest
+from .models import RecurringJobSeries
 from .services.notifications import send_test_email
 
 
@@ -360,3 +361,12 @@ class TimesheetReopenRequestAdmin(admin.ModelAdmin):
     )
     readonly_fields = ("created_at", "decided_at")
     ordering = ("-created_at",)
+
+@admin.register(RecurringJobSeries)
+class RecurringJobSeriesAdmin(admin.ModelAdmin):
+    """Configure recurring support jobs without changing existing job records."""
+
+    list_display = ("prefix", "customer", "description", "enabled", "work_type")
+    list_filter = ("enabled",)
+    search_fields = ("prefix", "customer__name", "description")
+    change_list_template = "admin/timesheets/recurringjobseries/change_list.html"

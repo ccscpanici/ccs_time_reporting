@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h3 mb-1">Recurring Jobs</h1>
+    <p class="text-body-secondary mb-0">Generate missing monthly jobs for a selected year. Existing jobs are never changed.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if can_configure_series %}
+      <a class="btn btn-outline-primary" href="{% url 'admin:timesheets_recurringjobseries_changelist' %}">Configure Series</a>
+    {% endif %}
+    <a class="btn btn-outline-secondary" href="{% url 'job_list' %}">Back to Jobs</a>
+  </div>
+</div>
+
+<form method="get" class="card card-body shadow-sm mb-4">
+  <div class="row g-3 align-items-end">
+    <div class="col-sm-auto">
+      <label for="year" class="form-label">Generation year</label>
+      <input id="year" name="year" type="number" class="form-control" min="{{ min_year }}" max="{{ max_year }}" value="{{ year }}" required>
+    </div>
+    <div class="col-sm-auto">
+      <button type="submit" class="btn btn-primary">Preview</button>
+    </div>
+  </div>
+</form>
+
+<div class="row g-3 mb-4">
+  <div class="col-sm-4"><div class="card card-body h-100"><span class="text-body-secondary">New jobs</span><strong class="fs-3 text-success">{{ create_count }}</strong></div></div>
+  <div class="col-sm-4"><div class="card card-body h-100"><span class="text-body-secondary">Already exists</span><strong class="fs-3">{{ existing_count }}</strong></div></div>
+  <div class="col-sm-4"><div class="card card-body h-100"><span class="text-body-secondary">Blocked</span><strong class="fs-3 {% if blocked_count %}text-warning{% endif %}">{{ blocked_count }}</strong></div></div>
+</div>
+
+{% if candidates %}
+  <div class="card shadow-sm mb-3">
+    <div class="card-header"><h2 class="h5 mb-0">Preview for {{ year }}</h2></div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Job number</th><th>Customer</th><th>Description</th><th>Defaults</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for candidate in candidates %}
+          <tr>
+            <td class="fw-semibold">{{ candidate.number }}</td>
+            <td>{{ candidate.series.customer }}</td>
+            <td>{{ candidate.description }}</td>
+            <td><small>
+              {% if candidate.series.job_type %}Type: {{ candidate.series.job_type }}<br>{% endif %}
+              {% if candidate.series.work_type %}Work: {{ candidate.series.work_type }}<br>{% endif %}
+              {% if candidate.series.location %}Location: {{ candidate.series.location }}<br>{% endif %}
+              Job Active
+            </small></td>
+            <td>
+              {% if candidate.existing_number %}
+                <span class="badge text-bg-secondary">Already exists</span>
+                {% if candidate.existing_number != candidate.number %}<small>{{ candidate.existing_number }}</small>{% endif %}
+              {% elif candidate.blocked_reason %}
+                <span class="badge text-bg-warning">{{ candidate.blocked_reason }}</span>
+              {% else %}
+                <span class="badge text-bg-success">Will create</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% if create_count %}
+    <form method="post" class="card card-body shadow-sm">
+      {% csrf_token %}
+      <input type="hidden" name="year" value="{{ year }}">
+      <input type="hidden" name="preview_token" value="{{ preview_token }}">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="form-check">
+          <input id="confirm" type="checkbox" name="confirm" value="yes" class="form-check-input" required>
+          <label for="confirm" class="form-check-label">Create missing jobs for {{ year }}.</label>
+        </div>
+        <button type="submit" class="btn btn-success">Run Now</button>
+      </div>
+    </form>
+  {% endif %}
+{% else %}
+  <div class="alert alert-info">No recurring job series are enabled. Configure and enable a series before generating jobs.</div>
+{% endif %}
+{% endblock %}
