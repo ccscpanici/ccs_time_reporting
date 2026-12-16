@@ -10,7 +10,7 @@ from .models import JobGridProject, JobGridTask
 
 
 def is_project_manager(user):
-    return user.is_authenticated and (user.is_superuser or user.groups.filter(name__in=["Management", "ProjectManagers"]).exists())
+    return user.is_authenticated and (user.is_superuser or user.groups.filter(name__in=["Management", "Management Staff", "ProjectManagers"]).exists())
 
 
 def _payload(request):

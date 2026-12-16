@@ -57,10 +57,13 @@
                       Downloads
                     </a>
                   </li>
-                  {% if is_project_manager or is_business_admin %}
+                  {% if is_supervisor or is_business_admin %}
                     <li><hr class="dropdown-divider"></li>
                   {% endif %}
-                  {% if is_project_manager %}
+                  {% if is_supervisor %}
+                    <li>
+                      <a class="dropdown-item" href="{% url 'supervisor_timesheet_history' %}">Supervisor History</a>
+                    </li>
                     <li>
                       <a class="dropdown-item" href="{% url 'timesheet_approvals' %}">
                         Approvals
@@ -83,7 +86,7 @@
                 <ul class="dropdown-menu">
                   <li><a class="dropdown-item" href="{% url 'absence_list' %}">My Requests</a></li>
                   <li><a class="dropdown-item" href="{% url 'absence_create' %}">New Request</a></li>
-                  {% if is_project_manager %}
+                  {% if is_supervisor %}
                     <li><hr class="dropdown-divider"></li>
                     <li><a class="dropdown-item" href="{% url 'absence_approvals' %}">Approvals</a></li>
                     <li><a class="dropdown-item" href="{% url 'pto_balance_list' %}">PTO Balances</a></li>

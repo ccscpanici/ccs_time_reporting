@@ -15,6 +15,10 @@ class Customer(models.Model):
     """Provide customer behavior for this module."""
     name = models.CharField(max_length=255, unique=True)
     active = models.BooleanField(default=True)
+    customer_billing_rate = models.DecimalField(max_digits=9, decimal_places=2, default=140, db_default=140)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(customer_billing_rate__gte=0), name="ts_customer_billing_gte0")]
 
     def __str__(self):
         """Provide the str operation for this module."""
@@ -344,6 +348,19 @@ class WorkCode(models.Model):
         return f"{self.code} - {self.description}"
 
 
+class DescriptionPrefix(models.Model):
+    """Optional, administrator-managed prefix for time-entry descriptions."""
+    code = models.CharField(max_length=50, unique=True)
+    active = models.BooleanField(default=True)
+    display_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["display_order", "code"]
+
+    def __str__(self):
+        return self.code
+
+
 class MileageRate(models.Model):
     """Provide mileage rate behavior for this module."""
     year = models.PositiveIntegerField(unique=True)
@@ -577,6 +594,13 @@ class TimeEntry(models.Model):
     overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
     doubletime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
     overnight_stay = models.BooleanField(default=False)
+    description_prefix = models.ForeignKey(
+        DescriptionPrefix,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="time_entries",
+    )
     description = models.TextField(blank=True)
 
     class Meta:

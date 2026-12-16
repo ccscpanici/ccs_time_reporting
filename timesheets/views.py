@@ -1,3 +1,9 @@
+"""HTTP request handlers for this Django application.
+
+Views coordinate permissions, forms, service-layer operations, messages, and responses.
+"""
+
+import logging
 import threading
 import tempfile
 import zipfile
@@ -18,7 +24,7 @@ from django.utils import timezone
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import Coalesce
 from .forms import ActiveProjectForm, JobForm, JobListImportForm, TimesheetBulkZipImportForm, TimesheetCreateForm, TimesheetDeleteForm, TimesheetImportForm, TimesheetReopenForm, TimesheetRejectForm, TimesheetSubmitForm, TimesheetReopenRequestForm
-from .models import ActiveProject, BulkImportJob, Expense, Job, JobListImport, MileageRate, OvernightRate, PartEntry, TimeEntry, Timesheet, TimesheetReceipt, TimesheetSubmissionArtifact, WorkCode, TimesheetImport, TimesheetReopenRequest, EmailJob
+from .models import ActiveProject, BulkImportJob, DescriptionPrefix, Expense, Job, JobListImport, MileageRate, OvernightRate, PartEntry, TimeEntry, Timesheet, TimesheetReceipt, TimesheetSubmissionArtifact, WorkCode, TimesheetImport, TimesheetReopenRequest, EmailJob
 from .services.deletion import delete_or_void_timesheet
 from .services.grid import build_timesheet_grid, is_blank_row
 from .services.helpers import as_decimal
@@ -35,11 +41,13 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from .permissions import can_approve_timesheet, can_view_timesheet, is_business_admin, is_management_staff, is_project_manager
+from .permissions import can_approve_timesheet, can_view_timesheet, is_business_admin, is_management_staff, is_project_manager, is_supervisor
 from django.views.decorators.http import require_POST, require_http_methods
 from timesheets.services.history import build_timesheet_history
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
 
 def _job_number_sort_key(job):
     """Return a numeric-aware sort key for CCS job numbers.
@@ -84,6 +92,7 @@ def _hours_for_job_number(job_number):
 
 
 def _user_initials(user):
+    """Build or validate internal data used by the user initials workflow."""
     full_name = user.get_full_name().strip()
     if full_name:
         return "".join(part[0].upper() for part in full_name.split() if part)
@@ -91,6 +100,7 @@ def _user_initials(user):
 
 
 def _add_text_page(pdf_writer, title, message):
+    """Build or validate internal data used by the add text page workflow."""
     stream = BytesIO()
     page = canvas.Canvas(stream, pagesize=letter)
     width, height = letter
@@ -112,6 +122,7 @@ def _add_text_page(pdf_writer, title, message):
 
 
 def _add_image_receipt_page(pdf_writer, receipt, receipt_bytes):
+    """Build or validate internal data used by the add image receipt page workflow."""
     stream = BytesIO()
     page = canvas.Canvas(stream, pagesize=letter)
     width, height = letter
@@ -214,6 +225,7 @@ def _apply_bulk_import_status(timesheet, user, *, mark_submitted=False, mark_app
 
 
 def _run_bulk_import_job(job_id, mark_submitted=False, mark_approved=False):
+    """Build or validate internal data used by the run bulk import job workflow."""
     job = BulkImportJob.objects.get(pk=job_id)
     job.status = "running"
     job.save(update_fields=["status"])
@@ -293,11 +305,13 @@ def _run_bulk_import_job(job_id, mark_submitted=False, mark_approved=False):
 
 def sunday_for(d):
     # Company timesheet weeks start on Sunday.
+    """Handle the sunday for request and enforce the workflow rules for this operation."""
     return d - timedelta(days=(d.weekday() + 1) % 7)
 
 
 
 def _timesheet_download_initials(timesheet):
+    """Build or validate internal data used by the timesheet download initials workflow."""
     user = timesheet.employee
     initials = (
         f"{(user.first_name or '')[:1]}"
@@ -311,6 +325,7 @@ def _timesheet_download_initials(timesheet):
 
 
 def _timesheet_download_base_filename(timesheet):
+    """Build or validate internal data used by the timesheet download base filename workflow."""
     return f"{timesheet.week_start:%Y%m%d}_{_timesheet_download_initials(timesheet)}"
 
 
@@ -394,6 +409,7 @@ def attachment_response(artifact):
 
 
 def get_timesheet_for_request_user(request, pk):
+    """Handle the get timesheet for request user request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(
         Timesheet.objects.select_related("employee", "employee__employee_profile"),
         pk=pk,
@@ -406,6 +422,7 @@ def get_timesheet_for_request_user(request, pk):
 
 @login_required
 def timesheet_list(request):
+    """Handle the timesheet list request and enforce the workflow rules for this operation."""
     timesheet_qs = (
         Timesheet.objects.filter(
             employee=request.user,
@@ -435,6 +452,63 @@ def timesheet_list(request):
         "timesheets": page_obj,
         "page_obj": page_obj,
     })
+
+@login_required
+def supervisor_timesheet_history(request):
+    """Read-only history of previously submitted timesheets for assigned staff."""
+    if not is_supervisor(request.user):
+        raise Http404()
+
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    managed = is_management_staff(request.user) or is_business_admin(request.user)
+    employees = User.objects.filter(employee_profile__isnull=False)
+    if not managed:
+        employees = employees.filter(employee_profile__supervisor=request.user)
+    employees = employees.order_by("last_name", "first_name", "username")
+
+    sheets = Timesheet.objects.filter(
+        deleted_at__isnull=True,
+        submitted_at__isnull=False,
+        employee__in=employees,
+    ).select_related("employee")
+
+    employee_id = request.GET.get("employee", "").strip()
+    status = request.GET.get("status", "").strip()
+    start = request.GET.get("start", "").strip()
+    end = request.GET.get("end", "").strip()
+    if employee_id:
+        if employee_id.isdecimal():
+            sheets = sheets.filter(employee_id=int(employee_id))
+        else:
+            sheets = sheets.none()
+    allowed_statuses = {value for value, _ in Timesheet.Status.choices}
+    if status in allowed_statuses:
+        sheets = sheets.filter(status=status)
+    for raw, lookup in ((start, "week_start__gte"), (end, "week_start__lte")):
+        if raw:
+            try:
+                parsed = date.fromisoformat(raw)
+            except ValueError:
+                continue
+            sheets = sheets.filter(**{lookup: parsed})
+
+    sheets = sheets.order_by("-week_start", "employee__last_name", "employee__first_name", "-pk")
+    page_obj = Paginator(sheets, 25).get_page(request.GET.get("page"))
+    filters = request.GET.copy()
+    filters.pop("page", None)
+    return render(request, "timesheets/supervisor_history.html", {
+        "timesheets": page_obj,
+        "page_obj": page_obj,
+        "employees": employees,
+        "statuses": Timesheet.Status.choices,
+        "selected_employee": employee_id,
+        "selected_status": status,
+        "start": start,
+        "end": end,
+        "filter_query": filters.urlencode(),
+    })
+
 
 @login_required
 def timesheet_downloads(request):
@@ -606,6 +680,7 @@ def timesheet_batch_download_file(request):
 
 @login_required
 def timesheet_create(request):
+    """Handle the timesheet create request and enforce the workflow rules for this operation."""
     initial = {"week_start": sunday_for(date.today()), "entries_per_day": 5}
     if request.method == "POST":
         form = TimesheetCreateForm(request.POST)
@@ -655,9 +730,56 @@ def timesheet_create(request):
 
 @login_required
 def timesheet_detail(request, pk):
+    """Handle the timesheet detail request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
+    template = "timesheets/detail.html" if timesheet.employee_id == request.user.id else "timesheets/supervisor_review.html"
+    return render(request, template, _timesheet_review_context(request, timesheet))
+
+
+@login_required
+def timesheet_supervisor_review(request, pk):
+    """Dedicated supervisor/management review for previously submitted timesheets."""
+    if not is_supervisor(request.user) and not is_business_admin(request.user):
+        raise Http404()
+    timesheet = get_timesheet_for_request_user(request, pk)
+    if timesheet.submitted_at is None:
+        raise Http404()
+    return render(
+        request,
+        "timesheets/supervisor_review.html",
+        _timesheet_review_context(request, timesheet),
+    )
+
+
+def _timesheet_review_context(request, timesheet):
+    """Build shared read-only data for employee and supervisor timesheet views."""
     grid = build_timesheet_grid(timesheet)
     weekly_total_hours = sum(day["total_hours"] for day in grid)
+
+    # Read saved reimbursement amounts, never recalculate mileage using a rate.
+    # This is especially important for approved and invoiced timesheets.
+    expense_fields = (
+        "mileage", "per_diem_food", "air_fare", "hotel",
+        "tolls_parking", "rental_car_fuel", "business_meals", "other_expense",
+    )
+    weekly_expenses = {field: Decimal("0.00") for field in expense_fields}
+    weekly_expenses["miles"] = Decimal("0.00")
+    for day in grid:
+        for row in day["rows"]:
+            entry = row.get("entry")
+            expense = getattr(entry, "expense", None) if entry is not None else None
+            if expense is None:
+                continue
+            weekly_expenses["miles"] += expense.miles or Decimal("0.00")
+            for field in expense_fields:
+                saved_money = getattr(expense, field, None)
+                weekly_expenses[field] += (
+                    saved_money.amount if saved_money is not None else Decimal("0.00")
+                )
+    weekly_expenses["total"] = sum(
+        (weekly_expenses[field] for field in expense_fields), Decimal("0.00")
+    )
+
     history = build_timesheet_history(timesheet)
     
     pending_reopen_request = TimesheetReopenRequest.objects.filter(
@@ -665,25 +787,19 @@ def timesheet_detail(request, pk):
         status="pending",
     ).first()
 
-    return render(
-        request,
-        "timesheets/detail.html",
-        {
-            "timesheet": timesheet,
-            "grid": grid,
-            "can_approve_this_timesheet": can_approve_timesheet(
-                request.user, 
-                timesheet
-            ),
-	    "weekly_total_hours": weekly_total_hours,
+    return {
+        "timesheet": timesheet,
+        "grid": grid,
+        "weekly_expenses": weekly_expenses,
+        "can_approve_this_timesheet": can_approve_timesheet(request.user, timesheet),
+        "weekly_total_hours": weekly_total_hours,
         "pending_reopen_request": pending_reopen_request,
         "history": history,
-        },
-    )
-
+    }
 
 
 def _job_options_for_timesheet_forms():
+    """Build or validate internal data used by the job options for timesheet forms workflow."""
     jobs = valid_time_entry_job_qs().order_by("job_number")
     return [
         {
@@ -697,6 +813,7 @@ def _job_options_for_timesheet_forms():
 
 
 def _posted_time_rows(request, timesheet, work_date):
+    """Build or validate internal data used by the posted time rows workflow."""
     day_key = work_date.isoformat()
     rows = []
     for row_order in range(1, timesheet.entries_per_day + 1):
@@ -708,11 +825,13 @@ def _posted_time_rows(request, timesheet, work_date):
             "overtime_hours": request.POST.get(f"{prefix}_overtime_hours"),
             "doubletime_hours": request.POST.get(f"{prefix}_doubletime_hours"),
             "description": request.POST.get(f"{prefix}_description", "").strip(),
+            "description_prefix_id": request.POST.get(f"{prefix}_description_prefix", "").strip(),
         }))
     return rows
 
 
 def _validate_timesheet_jobs_from_post(request, timesheet, work_dates):
+    """Build or validate internal data used by the validate timesheet jobs from post workflow."""
     errors = []
     for work_date in work_dates:
         for row_order, _prefix, row in _posted_time_rows(request, timesheet, work_date):
@@ -770,6 +889,25 @@ def _validate_timesheet_hours_from_post(request, timesheet, work_dates):
     return errors
 
 
+def _validate_description_prefixes_from_post(request, timesheet, work_dates):
+    """Reject unknown/inactive prefix selections before saving any entries."""
+    errors = []
+    for work_date in work_dates:
+        for row_order, _prefix, row in _posted_time_rows(request, timesheet, work_date):
+            selected = row["description_prefix_id"]
+            if not selected:
+                continue
+            existing = TimeEntry.objects.filter(
+                timesheet=timesheet, work_date=work_date, row_order=row_order
+            ).values_list("description_prefix_id", flat=True).first()
+            valid = DescriptionPrefix.objects.filter(pk=selected, active=True).exists() if selected.isdecimal() else False
+            if not valid and str(existing or "") != selected:
+                errors.append(
+                    f"{work_date:%m/%d/%Y} row {row_order}: Select an active description prefix."
+                )
+    return errors
+
+
 def _save_timesheet_day_from_post(request, timesheet, work_date):
     """Save one date's time, expense, and parts rows from a posted timesheet form."""
     day_key = work_date.isoformat()
@@ -785,6 +923,7 @@ def _save_timesheet_day_from_post(request, timesheet, work_date):
             "overtime_hours": request.POST.get(f"{prefix}_overtime_hours"),
             "doubletime_hours": request.POST.get(f"{prefix}_doubletime_hours"),
             "description": request.POST.get(f"{prefix}_description", "").strip(),
+            "description_prefix_id": request.POST.get(f"{prefix}_description_prefix", "").strip(),
         }
 
         expense_row = {
@@ -842,6 +981,7 @@ def _save_timesheet_day_from_post(request, timesheet, work_date):
                 "doubletime_hours": as_decimal(row["doubletime_hours"]),
                 "overnight_stay": overnight_stay,
                 "description": row["description"],
+                "description_prefix_id": (row["description_prefix_id"] or None),
             },
         )
 
@@ -881,6 +1021,7 @@ def _save_timesheet_day_from_post(request, timesheet, work_date):
 
 @login_required
 def timesheet_edit(request, pk):
+    """Handle the timesheet edit request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
     if not timesheet.can_edit:
         messages.error(request, "Only draft, rejected, or reopened timesheets can be edited.")
@@ -895,7 +1036,7 @@ def timesheet_edit(request, pk):
 
         job_errors = _validate_timesheet_jobs_from_post(request, timesheet, timesheet.week_dates)
         hour_errors = _validate_timesheet_hours_from_post(request, timesheet, timesheet.week_dates)
-        validation_errors = job_errors + hour_errors
+        validation_errors = job_errors + hour_errors + _validate_description_prefixes_from_post(request, timesheet, timesheet.week_dates)
 
         if validation_errors:
             for error in validation_errors:
@@ -905,6 +1046,7 @@ def timesheet_edit(request, pk):
                 "timesheet": timesheet,
                 "grid": grid,
                 "work_codes": work_codes,
+                "description_prefixes": DescriptionPrefix.objects.filter(active=True).order_by("display_order", "code"),
                 "job_options": _job_options_for_timesheet_forms(),
             })
 
@@ -919,6 +1061,7 @@ def timesheet_edit(request, pk):
         "timesheet": timesheet,
         "grid": grid,
         "work_codes": work_codes,
+                "description_prefixes": DescriptionPrefix.objects.filter(active=True).order_by("display_order", "code"),
         "job_options": _job_options_for_timesheet_forms(),
     })
 
@@ -959,7 +1102,7 @@ def _timesheet_day_entry(request, target_date, page_title):
 
         job_errors = _validate_timesheet_jobs_from_post(request, timesheet, [target_date])
         hour_errors = _validate_timesheet_hours_from_post(request, timesheet, [target_date])
-        validation_errors = job_errors + hour_errors
+        validation_errors = job_errors + hour_errors + _validate_description_prefixes_from_post(request, timesheet, [target_date])
 
         if validation_errors:
             for error in validation_errors:
@@ -976,6 +1119,7 @@ def _timesheet_day_entry(request, target_date, page_title):
                     "page_title": page_title,
                     "save_button_label": "Save Yesterday" if "Yesterday" in page_title else "Save Today",
                     "work_codes": work_codes,
+                "description_prefixes": DescriptionPrefix.objects.filter(active=True).order_by("display_order", "code"),
                     "job_options": _job_options_for_timesheet_forms(),
                 },
             )
@@ -998,6 +1142,7 @@ def _timesheet_day_entry(request, target_date, page_title):
             "page_title": page_title,
             "save_button_label": "Save Yesterday" if "Yesterday" in page_title else "Save Today",
             "work_codes": work_codes,
+                "description_prefixes": DescriptionPrefix.objects.filter(active=True).order_by("display_order", "code"),
             "job_options": _job_options_for_timesheet_forms(),
         },
     )
@@ -1006,6 +1151,7 @@ def _timesheet_day_entry(request, target_date, page_title):
 @login_required
 @require_POST
 def timesheet_autosave(request):
+    """Handle the timesheet autosave request and enforce the workflow rules for this operation."""
     timesheet_id = request.POST.get("timesheet_id")
 
     if timesheet_id:
@@ -1050,7 +1196,7 @@ def timesheet_autosave(request):
 
     job_errors = _validate_timesheet_jobs_from_post(request, timesheet, work_dates)
     hour_errors = _validate_timesheet_hours_from_post(request, timesheet, work_dates)
-    validation_errors = job_errors + hour_errors
+    validation_errors = job_errors + hour_errors + _validate_description_prefixes_from_post(request, timesheet, work_dates)
 
     if validation_errors:
         return JsonResponse({"ok": False, "errors": validation_errors}, status=400)
@@ -1063,6 +1209,7 @@ def timesheet_autosave(request):
 
 @login_required
 def timesheet_bulk_zip_upload(request):
+    """Handle the timesheet bulk zip upload request and enforce the workflow rules for this operation."""
     if request.method == "POST":
         form = TimesheetBulkZipImportForm(request.POST, request.FILES)
 
@@ -1093,8 +1240,9 @@ def timesheet_bulk_zip_upload(request):
 
 @login_required
 def job_import(request):
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    """Handle the job import request and enforce the workflow rules for this operation."""
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
 
     if request.method == "POST":
@@ -1119,8 +1267,9 @@ def job_import(request):
 
 @login_required
 def job_import_preview(request, pk):
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    """Handle the job import preview request and enforce the workflow rules for this operation."""
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
 
     import_record = get_object_or_404(JobListImport, pk=pk)
@@ -1142,8 +1291,9 @@ def job_import_preview(request, pk):
 
 @login_required
 def job_import_apply(request, pk):
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can import jobs.")
+    """Handle the job import apply request and enforce the workflow rules for this operation."""
+    if not is_management_staff(request.user):
+        messages.error(request, "Only management staff can import jobs.")
         return redirect("job_list")
     if request.method != "POST":
         return redirect("job_import_preview", pk=pk)
@@ -1171,12 +1321,14 @@ def job_import_apply(request, pk):
 
 @login_required
 def timesheet_bulk_zip_upload_status(request, job_pk):
+    """Handle the timesheet bulk zip upload status request and enforce the workflow rules for this operation."""
     job = get_object_or_404(BulkImportJob, pk=job_pk, employee=request.user)
     return render(request, "timesheets/bulk_zip_upload_status.html", {"job": job})
 
 
 @login_required
 def timesheet_template_download(request):
+    """Handle the timesheet template download request and enforce the workflow rules for this operation."""
     if not TEMPLATE_PATH.exists():
         raise Http404("Template workbook not found.")
 
@@ -1184,6 +1336,7 @@ def timesheet_template_download(request):
     ws = wb[wb.sheetnames[0]]
 
     class TempTS:
+        """Provide temp ts behavior for this module."""
         pass
 
     temp = TempTS()
@@ -1207,11 +1360,13 @@ def timesheet_template_download(request):
 
 @login_required
 def timesheet_today(request):
+    """Handle the timesheet today request and enforce the workflow rules for this operation."""
     return _timesheet_day_entry(request, timezone.localdate(), "Today's Timesheet")
 
 
 @login_required
 def timesheet_yesterday(request):
+    """Handle the timesheet yesterday request and enforce the workflow rules for this operation."""
     return _timesheet_day_entry(
         request,
         timezone.localdate() - timedelta(days=1),
@@ -1221,6 +1376,7 @@ def timesheet_yesterday(request):
 
 @login_required
 def job_list(request):
+    """Handle the job list request and enforce the workflow rules for this operation."""
     query = (request.GET.get("q") or "").strip()
     status = (request.GET.get("status") or "").strip()
     active_filter = (request.GET.get("active") or "").strip()
@@ -1278,6 +1434,7 @@ def job_list(request):
     jobs = sorted(jobs, key=sort_key_map[sort_field], reverse=(sort_dir == "desc"))
 
     def make_sort_link(field):
+        """Handle the make sort link request and enforce the workflow rules for this operation."""
         params = request.GET.copy()
         params.pop("page", None)
         params["sort"] = field
@@ -1341,6 +1498,7 @@ def job_list(request):
 
 @login_required
 def job_create(request):
+    """Handle the job create request and enforce the workflow rules for this operation."""
     if request.method == "POST":
         form = JobForm(request.POST)
         if form.is_valid():
@@ -1355,6 +1513,7 @@ def job_create(request):
 
 @login_required
 def job_edit(request, pk):
+    """Handle the job edit request and enforce the workflow rules for this operation."""
     job = get_object_or_404(Job, pk=pk)
 
     if request.method == "POST":
@@ -1372,6 +1531,7 @@ def job_edit(request, pk):
 
 @login_required
 def active_project_list(request):
+    """Handle the active project list request and enforce the workflow rules for this operation."""
     if not is_project_manager(request.user):
         messages.error(request, "Only project managers can view active projects.")
         return redirect("timesheet_list")
@@ -1400,6 +1560,7 @@ def active_project_list(request):
 
 @login_required
 def active_project_detail(request, pk):
+    """Handle the active project detail request and enforce the workflow rules for this operation."""
     if not is_project_manager(request.user):
         messages.error(request, "Only project managers can view project statistics.")
         return redirect("timesheet_list")
@@ -1490,6 +1651,7 @@ def active_project_detail(request, pk):
 
 @login_required
 def active_project_create(request):
+    """Handle the active project create request and enforce the workflow rules for this operation."""
     if not is_project_manager(request.user):
         messages.error(request, "Only project managers can create active projects.")
         return redirect("timesheet_list")
@@ -1516,6 +1678,7 @@ def active_project_create(request):
 
 @login_required
 def active_project_edit(request, pk):
+    """Handle the active project edit request and enforce the workflow rules for this operation."""
     if not is_project_manager(request.user):
         messages.error(request, "Only project managers can edit active projects.")
         return redirect("timesheet_list")
@@ -1544,6 +1707,7 @@ def active_project_edit(request, pk):
 
 @login_required
 def active_project_remove(request, pk):
+    """Handle the active project remove request and enforce the workflow rules for this operation."""
     if not is_project_manager(request.user):
         messages.error(request, "Only project managers can remove active projects.")
         return redirect("timesheet_list")
@@ -1562,6 +1726,7 @@ def active_project_remove(request, pk):
 
 @login_required
 def timesheet_bulk_zip_upload_status_api(request, job_pk):
+    """Handle the timesheet bulk zip upload status api request and enforce the workflow rules for this operation."""
     job = get_object_or_404(BulkImportJob, pk=job_pk, employee=request.user)
 
     return JsonResponse({
@@ -1577,6 +1742,7 @@ def timesheet_bulk_zip_upload_status_api(request, job_pk):
 
 @login_required
 def invalid_job_cleanup(request):
+    """Handle the invalid job cleanup request and enforce the workflow rules for this operation."""
     if not is_management_staff(request.user):
         messages.error(request, "Only management staff can clean up invalid jobs.")
         return redirect("job_list")
@@ -1606,6 +1772,7 @@ def invalid_job_cleanup(request):
 
 @login_required
 def invalid_job_cleanup_apply(request, pk):
+    """Handle the invalid job cleanup apply request and enforce the workflow rules for this operation."""
     if not is_management_staff(request.user):
         messages.error(request, "Only management staff can clean up invalid jobs.")
         return redirect("job_list")
@@ -1645,6 +1812,7 @@ def invalid_job_cleanup_apply(request, pk):
 
 @login_required
 def timesheet_upload(request):
+    """Handle the timesheet upload request and enforce the workflow rules for this operation."""
     if request.method == "POST":
         form = TimesheetImportForm(request.POST, request.FILES)
         if form.is_valid():
@@ -1677,6 +1845,7 @@ def timesheet_upload(request):
 
 @login_required
 def timesheet_upload_job_corrections(request, upload_pk):
+    """Handle the timesheet upload job corrections request and enforce the workflow rules for this operation."""
     upload = get_object_or_404(TimesheetImport, pk=upload_pk, employee=request.user)
     invalid_jobs = find_invalid_time_entry_job_numbers(upload.uploaded_file.path)
 
@@ -1775,6 +1944,7 @@ def timesheet_download(request, pk):
 
 @login_required
 def timesheet_submit(request, pk):
+    """Handle the timesheet submit request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
     if not timesheet.can_submit:
         messages.error(request, "Only draft, rejected, or reopened timesheets can be submitted.")
@@ -1804,6 +1974,7 @@ def timesheet_submit(request, pk):
 
 @login_required
 def timesheet_submitted(request, pk):
+    """Handle the timesheet submitted request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
     if timesheet.status == Timesheet.Status.DRAFT:
         return redirect(timesheet)
@@ -1827,7 +1998,7 @@ def timesheet_download_ready(request, artifact_pk):
         pk=artifact_pk,
     )
 
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return render(
@@ -1849,7 +2020,7 @@ def timesheet_submitted_download(request, artifact_pk):
         pk=artifact_pk,
     )
 
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return render(
@@ -1865,6 +2036,7 @@ def timesheet_submitted_download(request, artifact_pk):
 
 @login_required
 def timesheet_artifact_download(request, artifact_pk):
+    """Handle the timesheet artifact download request and enforce the workflow rules for this operation."""
     artifact = get_object_or_404(
         TimesheetSubmissionArtifact.objects.select_related("timesheet", "timesheet__employee"),
         pk=artifact_pk,
@@ -1872,7 +2044,7 @@ def timesheet_artifact_download(request, artifact_pk):
 
     # Regular users may only download their own submitted artifacts.
     # Management staff can download artifacts for reviewed timesheets.
-    if artifact.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, artifact.timesheet):
         raise Http404()
 
     return attachment_response(artifact)
@@ -1881,6 +2053,7 @@ def timesheet_artifact_download(request, artifact_pk):
 
 @login_required
 def timesheet_package_download(request, pk):
+    """Handle the timesheet package download request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
 
     try:
@@ -1900,6 +2073,7 @@ def timesheet_package_download(request, pk):
 
 @login_required
 def timesheet_receipt_upload(request, pk):
+    """Handle the timesheet receipt upload request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
 
     if not timesheet.can_edit:
@@ -1931,16 +2105,32 @@ def timesheet_receipt_upload(request, pk):
 
 @login_required
 def timesheet_receipt_download(request, receipt_pk):
+    """Handle the timesheet receipt download request and enforce the workflow rules for this operation."""
     receipt = get_object_or_404(
         TimesheetReceipt.objects.select_related("timesheet", "timesheet__employee"),
         pk=receipt_pk,
     )
 
-    if receipt.timesheet.employee_id != request.user.id and not is_management_staff(request.user):
+    if not can_view_timesheet(request.user, receipt.timesheet):
         raise Http404()
 
+    try:
+        if not receipt.file.name:
+            raise FileNotFoundError("Receipt has no stored file.")
+        receipt_file = receipt.file.open("rb")
+    except OSError:
+        logger.warning("Receipt %s could not be opened.", receipt.pk, exc_info=True)
+        response = HttpResponse(
+            "This receipt file is unavailable. Please contact an administrator.",
+            status=404,
+            content_type="text/plain; charset=utf-8",
+        )
+        response["Cache-Control"] = "no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
     response = FileResponse(
-        receipt.file.open("rb"),
+        receipt_file,
         as_attachment=False,
         filename=receipt.filename(),
     )
@@ -1951,6 +2141,7 @@ def timesheet_receipt_download(request, receipt_pk):
 
 @login_required
 def timesheet_receipts_pdf(request, pk):
+    """Handle the timesheet receipts pdf request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(
         Timesheet.objects.select_related("employee"),
         pk=pk,
@@ -1960,7 +2151,16 @@ def timesheet_receipts_pdf(request, pk):
     if not can_view_timesheet(request.user, timesheet):
         raise Http404()
 
-    pdf_bytes = build_receipts_pdf_bytes(timesheet)
+    try:
+        pdf_bytes = build_receipts_pdf_bytes(timesheet)
+    except Exception:
+        logger.exception("Receipt PDF generation failed for timesheet %s.", timesheet.pk)
+        messages.error(
+            request,
+            "The combined receipts PDF could not be generated. Please contact an administrator.",
+        )
+        return redirect(timesheet)
+
     filename = receipts_pdf_filename(timesheet)
 
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
@@ -1972,6 +2172,7 @@ def timesheet_receipts_pdf(request, pk):
 
 @login_required
 def timesheet_receipt_delete(request, receipt_pk):
+    """Handle the timesheet receipt delete request and enforce the workflow rules for this operation."""
     receipt = get_object_or_404(
         TimesheetReceipt.objects.select_related("timesheet", "timesheet__employee"),
         pk=receipt_pk,
@@ -1998,8 +2199,9 @@ def timesheet_receipt_delete(request, receipt_pk):
 
 @login_required
 def timesheet_approvals(request):
-    if not is_project_manager(request.user):
-        messages.error(request, "Only project managers can view timesheet approvals.")
+    """Handle the timesheet approvals request and enforce the workflow rules for this operation."""
+    if not is_supervisor(request.user):
+        messages.error(request, "Only supervisors can view timesheet approvals.")
         return redirect("timesheet_list")
 
     timesheets = Timesheet.objects.filter(
@@ -2012,12 +2214,13 @@ def timesheet_approvals(request):
     )
 
     if not is_management_staff(request.user):
-        timesheets = timesheets.filter(employee__employee_profile__supervisor=request.user)
+        timesheets = timesheets.filter(employee__employee_profile__supervisor=request.user, submitted_at__isnull=False).exclude(employee=request.user)
 
     return render(request, "timesheets/approvals.html", {"timesheets": timesheets})
 
 @login_required
 def quickbooks_timesheets(request):
+    """Handle the quickbooks timesheets request and enforce the workflow rules for this operation."""
     if not is_business_admin(request.user):
         messages.error(
             request,
@@ -2103,6 +2306,7 @@ def quickbooks_timesheets(request):
 
 @login_required
 def timesheet_reopen(request, pk):
+    """Handle the timesheet reopen request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
     if not timesheet.can_reopen:
         messages.error(request, "Only submitted timesheets can be reopened.")
@@ -2135,10 +2339,12 @@ def timesheet_reopen(request, pk):
 
 # Helper function
 def user_can_manage_reopen_requests(user):
+    """Handle the user can manage reopen requests request and enforce the workflow rules for this operation."""
     return is_management_staff(user)
 
 @login_required
 def timesheet_reopen_request(request, pk):
+    """Handle the timesheet reopen request request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user)
 
     allowed = {
@@ -2229,6 +2435,7 @@ def timesheet_reopen_request(request, pk):
 @login_required
 def reopen_request_list(request):
 
+    """Handle the reopen request list request and enforce the workflow rules for this operation."""
     if not user_can_manage_reopen_requests(request.user):
         messages.error(request, "You do not have permission to manage reopen requests.")
         return redirect("timesheet_list")
@@ -2249,6 +2456,7 @@ def reopen_request_list(request):
 @login_required
 def reopen_request_review(request, pk):
 
+    """Handle the reopen request review request and enforce the workflow rules for this operation."""
     if not user_can_manage_reopen_requests(request.user):
         messages.error(request, "You do not have permission to manage reopen requests.")
         return redirect("timesheet_list")
@@ -2274,6 +2482,7 @@ def reopen_request_review(request, pk):
 @login_required
 def reopen_request_approve(request, pk):
 
+    """Handle the reopen request approve request and enforce the workflow rules for this operation."""
     if not user_can_manage_reopen_requests(request.user):
         messages.error(request, "You do not have permission to manage reopen requests.")
         return redirect("timesheet_list")
@@ -2311,6 +2520,7 @@ def reopen_request_approve(request, pk):
 @login_required
 def reopen_request_reject(request, pk):
 
+    """Handle the reopen request reject request and enforce the workflow rules for this operation."""
     if not user_can_manage_reopen_requests(request.user):
         messages.error(request, "You do not have permission to manage reopen requests.")
         return redirect("timesheet_list")
@@ -2341,6 +2551,7 @@ def reopen_request_reject(request, pk):
 
 @login_required
 def timesheet_approve(request, pk):
+    """Handle the timesheet approve request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
     if not can_approve_timesheet(request.user, timesheet):
         messages.error(request, "You do not have permission to approve this timesheet.")
@@ -2374,6 +2585,7 @@ def timesheet_approve(request, pk):
 
 @login_required
 def timesheet_reject(request, pk):
+    """Handle the timesheet reject request and enforce the workflow rules for this operation."""
     timesheet = get_timesheet_for_request_user(request, pk)
     if not can_approve_timesheet(request.user, timesheet):
         messages.error(request, "You do not have permission to reject this timesheet.")
@@ -2412,6 +2624,7 @@ def timesheet_reject(request, pk):
 
 @login_required
 def timesheet_mark_exported_to_quickbooks(request, pk):
+    """Handle the timesheet mark exported to quickbooks request and enforce the workflow rules for this operation."""
     if not is_business_admin(request.user):
         messages.error(
             request,
@@ -2435,6 +2648,7 @@ def timesheet_mark_exported_to_quickbooks(request, pk):
 
 @login_required
 def timesheet_mark_invoiced(request, pk):
+    """Handle the timesheet mark invoiced request and enforce the workflow rules for this operation."""
     if not is_management_staff(request.user):
         messages.error(request, "Only management staff can mark timesheets invoiced.")
         return redirect("timesheet_list")
@@ -2452,6 +2666,7 @@ def timesheet_mark_invoiced(request, pk):
 
 @login_required
 def timesheet_delete(request, pk):
+    """Handle the timesheet delete request and enforce the workflow rules for this operation."""
     timesheet = get_object_or_404(Timesheet, pk=pk, employee=request.user, deleted_at__isnull=True)
     if request.method == "POST":
         form = TimesheetDeleteForm(request.POST)

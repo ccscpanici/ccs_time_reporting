@@ -1,4 +1,14 @@
+"""Service-layer operations for exporter workflows.
+
+Business rules live here so views and commands can share the same behavior.
+"""
+
+from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from xml.sax.saxutils import escape
+
+from pypdf import PdfReader, PdfWriter
 from decimal import Decimal
 from datetime import timedelta
 from django.conf import settings
@@ -6,12 +16,14 @@ from openpyxl import load_workbook
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
 from .workbook_mapping import *
+from .receipts_pdf import build_receipts_pdf_bytes
 
 TEMPLATE_PATH = Path(settings.BASE_DIR) / "templates_excel" / "2026_Timesheet.xlsx"
 
 def _export_initials_filename(timesheet, extension):
+    """Internal helper used to export initials filename."""
     employee = timesheet.employee
     user = getattr(employee, "user", employee)
 
@@ -26,6 +38,7 @@ def _export_initials_filename(timesheet, extension):
     return f"{timesheet.week_start:%Y%m%d}_{initials}.{extension}"
 
 def _money_amount(value):
+    """Internal helper used to money amount."""
     if value is None:
         return Decimal("0")
     return getattr(value, "amount", value) or Decimal("0")
@@ -33,6 +46,7 @@ def _money_amount(value):
 
 
 def _excel_number(value):
+    """Internal helper used to excel number."""
     amount = _money_amount(value)
     if amount in (None, "", 0, Decimal("0")):
         return ""
@@ -40,6 +54,7 @@ def _excel_number(value):
 
 
 def _display_number(value):
+    """Internal helper used to display number."""
     amount = _money_amount(value)
     if amount in (None, "", 0, Decimal("0")):
         return ""
@@ -47,6 +62,7 @@ def _display_number(value):
 
 
 def _display_money(value):
+    """Internal helper used to display money."""
     amount = _money_amount(value)
     if amount in (None, "", 0, Decimal("0")):
         return ""
@@ -54,6 +70,7 @@ def _display_money(value):
 
 
 def _employee_profile(user):
+    """Internal helper used to employee profile."""
     return getattr(user, "employee_profile", None)
 
 
@@ -91,6 +108,7 @@ def _write_employee_header(ws, user, timesheet):
 
 
 def _has_part_entry(part_entry):
+    """Internal helper used to has part entry."""
     if not part_entry:
         return False
 
@@ -107,6 +125,7 @@ def _has_part_entry(part_entry):
 
 
 def _has_expense(expense):
+    """Internal helper used to has expense."""
     if not expense:
         return False
     return any([
@@ -123,6 +142,7 @@ def _has_expense(expense):
 
 
 def build_timesheet_excel(timesheet):
+    """Build timesheet excel data used by the surrounding workflow."""
     if not timesheet.can_export_excel:
         raise ValueError("Excel export only works when each date has 5 or fewer time entries. Use PDF Report instead.")
     if not TEMPLATE_PATH.exists():
@@ -131,6 +151,13 @@ def build_timesheet_excel(timesheet):
     wb = load_workbook(TEMPLATE_PATH)
     ws = wb[TIME_SHEET_NAME]
     expense_ws = wb[EXPENSE_SHEET_NAME] if EXPENSE_SHEET_NAME in wb.sheetnames else None
+    # Change labels only; preserve template formulas and checkbox locations.
+    ws["N19"] = "Startup Bonus"
+    for row in (20, 25, 30, 35, 40, 45, 50):
+        ws[f"N{row}"] = "Startup Bonus"
+    ws["L56"] = "TOTAL STARTUP BONUS:"
+    if expense_ws is not None:
+        expense_ws["C3"] = f"Startup Bonus ${timesheet.overnight_rate:.2f}"
     parts_ws = wb[PARTS_SHEET_NAME] if PARTS_SHEET_NAME in wb.sheetnames else None
     user = timesheet.employee
 
@@ -187,7 +214,7 @@ def build_timesheet_excel(timesheet):
                         parts_ws[f"{PARTS_ADDITIONAL_NOTES_COL}{parts_row}"] = part_entry.additional_notes_for_customer
                         parts_ws[f"{PARTS_REORDER_COL}{parts_row}"] = "=TRUE()" if part_entry.reorder_part else "=FALSE()"
 
-    
+
     employee = timesheet.employee
     user = getattr(employee, "user", employee)
     initials = (
@@ -212,124 +239,53 @@ def build_timesheet_excel(timesheet):
 
 
 def _receipt_flowables(timesheet, styles):
-    """Return the receipt section and uploaded receipt image pages.
-
-    The generated timesheet PDF always includes a Receipts page. PDF receipt
-    files are appended after ReportLab builds the main report because ReportLab
-    cannot embed PDF pages directly as flowables.
-    """
-    image_suffixes = {".jpg", ".jpeg", ".png", ".webp"}
-
-    try:
-        receipts = list(timesheet.receipts.all())
-    except Exception:
-        receipts = []
-
-    flowables = [
+    """Keep the receipt section cover page in the main report."""
+    count = timesheet.receipts.count()
+    employee_name = timesheet.employee.get_full_name() or timesheet.employee.get_username()
+    return [
         PageBreak(),
         Paragraph("Receipts", styles["Title"]),
-        Paragraph(
-            f"Employee: {timesheet.employee.get_full_name() or timesheet.employee.get_username()}",
-            styles["Normal"],
-        ),
+        Paragraph(f"Employee: {escape(employee_name)}", styles["Normal"]),
         Paragraph(f"Week Start: {timesheet.week_start:%m/%d/%Y}", styles["Normal"]),
         Spacer(1, 12),
+        Paragraph(
+            f"Receipt attachments: {count}" if count else
+            "No receipts were submitted for this timesheet.",
+            styles["Heading3"],
+        ),
     ]
-
-    if not receipts:
-        flowables.append(Paragraph("No receipts were submitted for this timesheet.", styles["Heading3"]))
-        return flowables
-
-    flowables.append(Paragraph(f"Receipt attachments: {len(receipts)}", styles["Heading3"]))
-
-    for receipt in receipts:
-        file_path = getattr(receipt.file, "path", None)
-        suffix = Path(receipt.file.name).suffix.lower()
-
-        if suffix not in image_suffixes:
-            continue
-
-        if not file_path or not Path(file_path).exists():
-            continue
-
-        flowables.append(PageBreak())
-        flowables.append(Paragraph("Receipt", styles["Title"]))
-        flowables.append(Paragraph(f"File: {receipt.filename()}", styles["Normal"]))
-
-        if receipt.description:
-            flowables.append(Paragraph(f"Description: {receipt.description}", styles["Normal"]))
-
-        if receipt.uploaded_at:
-            flowables.append(Paragraph(f"Uploaded: {receipt.uploaded_at:%m/%d/%Y %I:%M %p}", styles["Normal"]))
-
-        flowables.append(Spacer(1, 12))
-
-        # Landscape letter with 0.5 inch margins gives 720 x 540 usable points.
-        img = Image(file_path)
-        max_width = 720
-        max_height = 470
-
-        scale = min(max_width / img.imageWidth, max_height / img.imageHeight, 1)
-        img.drawWidth = img.imageWidth * scale
-        img.drawHeight = img.imageHeight * scale
-
-        flowables.append(img)
-
-    return flowables
 
 
 def _append_pdf_receipts(report_path, timesheet):
-    """Append uploaded PDF receipts to the generated timesheet PDF.
-
-    Image receipts are handled inside ReportLab. PDF receipts are appended here.
-    If pypdf is not installed, the main report still exports successfully.
-    """
-    try:
-        from pypdf import PdfReader, PdfWriter
-    except Exception:
+    """Append the shared receipt packet, including any warning pages."""
+    if not timesheet.receipts.exists():
         return report_path
 
-    try:
-        receipts = list(timesheet.receipts.all())
-    except Exception:
-        return report_path
-
-    pdf_receipts = [
-        receipt for receipt in receipts
-        if Path(receipt.file.name).suffix.lower() == ".pdf"
-        and getattr(receipt.file, "path", None)
-        and Path(receipt.file.path).exists()
-    ]
-
-    if not pdf_receipts:
-        return report_path
-
+    packet = BytesIO(build_receipts_pdf_bytes(timesheet))
     writer = PdfWriter()
-
-    with open(report_path, "rb") as main_file:
-        main_reader = PdfReader(main_file)
-        for page in main_reader.pages:
-            writer.add_page(page)
-
-        for receipt in pdf_receipts:
-            try:
-                receipt_reader = PdfReader(receipt.file.path)
-                for page in receipt_reader.pages:
-                    writer.add_page(page)
-            except Exception:
-                # Skip unreadable PDF attachments rather than failing the report.
-                continue
-
-        tmp_path = Path(str(report_path) + ".tmp")
-        with open(tmp_path, "wb") as out_file:
-            writer.write(out_file)
-
-    tmp_path.replace(report_path)
+    tmp_path = None
+    try:
+        with open(report_path, "rb") as main_file:
+            for page in PdfReader(main_file).pages:
+                writer.add_page(page)
+            for page in PdfReader(packet).pages:
+                writer.add_page(page)
+            with NamedTemporaryFile(
+                mode="wb", dir=report_path.parent, suffix=".tmp", delete=False
+            ) as out_file:
+                tmp_path = Path(out_file.name)
+                writer.write(out_file)
+        tmp_path.chmod(report_path.stat().st_mode & 0o777)
+        tmp_path.replace(report_path)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return report_path
 
 
 def build_timesheet_pdf(timesheet):
 
+    """Build timesheet pdf data used by the surrounding workflow."""
     employee = timesheet.employee
     user = getattr(employee, "user", employee)
     initials = (
@@ -359,7 +315,7 @@ def build_timesheet_pdf(timesheet):
     story.append(Paragraph(f"Employee: {employee_name}", styles["Normal"]))
     story.append(Paragraph(f"Week Start: {timesheet.week_start:%m/%d/%Y}", styles["Normal"]))
     story.append(Paragraph(f"Mileage Rate: ${timesheet.mileage_rate} per mile", styles["Normal"]))
-    story.append(Paragraph(f"Overnight Rate: ${timesheet.overnight_rate:.2f} per stay", styles["Normal"]))
+    story.append(Paragraph(f"Startup Bonus Rate: ${timesheet.overnight_rate:.2f} per bonus", styles["Normal"]))
     if timesheet.submitted_at:
         story.append(Paragraph(f"Submitted: {timesheet.submitted_at:%m/%d/%Y %I:%M %p}", styles["Normal"]))
     story.append(Spacer(1, 12))
@@ -414,7 +370,7 @@ def build_timesheet_pdf(timesheet):
                 ),
             ),
             "", "", "", "", "", "",
-        ], ["Job", "Code", "Reg", "OT", "DT", "Overnight", "Description"]]
+        ], ["Job", "Code", "Reg", "OT", "DT", "Startup Bonus", "Description"]]
 
         row_count = max(5, len(day_entries))
         for row_index in range(row_count):
@@ -475,11 +431,11 @@ def build_timesheet_pdf(timesheet):
             f"Total Hours: {weekly_total:.2f}",
         ],
         [
-            "Overnight Summary",
-            f"Stays: {total_overnight_stays}",
+            "Startup Bonus Summary",
+            f"Bonuses: {total_overnight_stays}",
             f"Rate: ${timesheet.overnight_rate:.2f}",
             "",
-            f"Overnight Total: ${overnight_total:.2f}",
+            f"Startup Bonus Total: ${overnight_total:.2f}",
         ],
     ]
     weekly_table = Table(weekly_data, colWidths=[160, 125, 105, 105, 205])
@@ -581,7 +537,7 @@ def build_timesheet_pdf(timesheet):
             "Job",
             "Miles",
             "Mileage",
-            "Overnight",
+            "Startup Bonus",
             "Per Diem",
             "Air",
             "Hotel",
@@ -773,6 +729,7 @@ def build_timesheet_pdf(timesheet):
 
 
 def build_submission_attachment(timesheet, export_format):
+    """Build submission attachment data used by the surrounding workflow."""
     if export_format == timesheet.ExportFormat.EXCEL:
         return build_timesheet_excel(timesheet)
     return build_timesheet_pdf(timesheet)
