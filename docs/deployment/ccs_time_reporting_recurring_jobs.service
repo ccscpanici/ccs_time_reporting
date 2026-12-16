@@ -1,5 +1,5 @@
 [Unit]
-Description=CCS Time Reporting annual recurring jobs
+Description=CCS Time Reporting monthly recurring jobs
 After=network.target
 
 [Service]
@@ -10,4 +10,4 @@ WorkingDirectory=/opt/ccs_time_reporting
 EnvironmentFile=/etc/ccs_time_reporting.env
 Environment=DJANGO_SETTINGS_MODULE=ccs_time_reporting.settings
 Environment=HOME=/tmp
-ExecStart=/opt/ccs_time_reporting/venv/bin/python manage.py generate_recurring_jobs --apply --expected-database ccs_time_reporting
+ExecStart=/opt/ccs_time_reporting/venv/bin/python manage.py process_recurring_jobs --expected-database ccs_time_reporting

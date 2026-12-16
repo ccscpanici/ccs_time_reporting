@@ -366,7 +366,23 @@ class TimesheetReopenRequestAdmin(admin.ModelAdmin):
 class RecurringJobSeriesAdmin(admin.ModelAdmin):
     """Configure recurring support jobs without changing existing job records."""
 
-    list_display = ("prefix", "customer", "description", "enabled", "work_type")
-    list_filter = ("enabled",)
+    list_display = ("prefix", "enabled", "automatic", "next_generation_date", "generation_status")
+    list_filter = ("enabled", "auto_generate", "last_generation_status")
+    readonly_fields = ("last_auto_generation", "last_generation_attempt", "last_generation_status", "last_generation_message")
     search_fields = ("prefix", "customer__name", "description")
     change_list_template = "admin/timesheets/recurringjobseries/change_list.html"
+
+    @admin.display(boolean=True, ordering="auto_generate", description="Auto")
+    def automatic(self, obj):
+        """Show whether automatic monthly generation is configured."""
+        return obj.auto_generate
+
+    @admin.display(ordering="auto_generate_date", description="Next date", empty_value="—")
+    def next_generation_date(self, obj):
+        """Show the next scheduled generation date."""
+        return obj.auto_generate_date
+
+    @admin.display(ordering="last_generation_status", description="Status")
+    def generation_status(self, obj):
+        """Show the human-readable result of the latest generation attempt."""
+        return obj.get_last_generation_status_display()

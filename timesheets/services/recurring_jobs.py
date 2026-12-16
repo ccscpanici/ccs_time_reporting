@@ -119,22 +119,27 @@ def generate_recurring_jobs(year, *, expected_fingerprint=None):
         if candidate.blocked_reason:
             blocked += 1
             continue
-        series = candidate.series
-        # This is intentionally get_or_create rather than update_or_create.
-        _, was_created = Job.objects.get_or_create(
-            job_number=candidate.number,
-            defaults={
-                "customer": series.customer,
-                "description": candidate.description,
-                "year": year,
-                "job_month": candidate.month,
-                "job_status": Job.STATUS_ACTIVE,
-                "active": True,
-                "work_type": series.work_type,
-                "job_type": series.job_type,
-                "location": series.location,
-            },
-        )
+        was_created = create_candidate(candidate, year)
         created += int(was_created)
         skipped += int(not was_created)
     return {"created": created, "skipped": skipped, "blocked": blocked}
+
+
+def create_candidate(candidate, year):
+    series = candidate.series
+    # This is intentionally get_or_create rather than update_or_create.
+    _, was_created = Job.objects.get_or_create(
+        job_number=candidate.number,
+        defaults={
+            "customer": series.customer,
+            "description": candidate.description,
+            "year": year,
+            "job_month": candidate.month,
+            "job_status": Job.STATUS_ACTIVE,
+            "active": True,
+            "work_type": series.work_type,
+            "job_type": series.job_type,
+            "location": series.location,
+        },
+    )
+    return was_created
