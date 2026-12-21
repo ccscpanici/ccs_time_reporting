@@ -201,7 +201,7 @@
               <td class="text-end">{% if entry %}{{ entry.regular_hours }}{% else %}&nbsp;{% endif %}</td>
               <td class="text-end">{% if entry %}{{ entry.overtime_hours }}{% else %}&nbsp;{% endif %}</td>
               <td class="text-end">{% if entry %}{{ entry.doubletime_hours }}{% else %}&nbsp;{% endif %}</td>
-              <td>{% if entry %}{{ entry.description }}{% else %}&nbsp;{% endif %}</td>
+              <td>{% if entry %}{{ row.display_description }}{% else %}&nbsp;{% endif %}</td>
             </tr>
             {% endwith %}
             {% endfor %}

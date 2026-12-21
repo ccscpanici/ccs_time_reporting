@@ -19,6 +19,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
 from .workbook_mapping import *
 from .receipts_pdf import build_receipts_pdf_bytes
+from .descriptions import format_time_entry_description as _export_description
 
 TEMPLATE_PATH = Path(settings.BASE_DIR) / "templates_excel" / "2026_Timesheet.xlsx"
 
@@ -166,7 +167,7 @@ def build_timesheet_excel(timesheet):
     _write_employee_header(ws, user, timesheet)
 
     entries_by_date = {}
-    for entry in timesheet.entries.select_related("job", "work_code", "expense", "part_entry").order_by("work_date", "row_order"):
+    for entry in timesheet.entries.select_related("job", "work_code", "description_prefix", "expense", "part_entry").order_by("work_date", "row_order"):
         entries_by_date.setdefault(entry.work_date, []).append(entry)
 
     for chunk_index, (start_row, end_row) in enumerate(TIME_ENTRY_CHUNKS):
@@ -182,7 +183,7 @@ def build_timesheet_excel(timesheet):
             ws[f"{REGULAR_COL}{row}"] = _excel_number(entry.regular_hours)
             ws[f"{OVERTIME_COL}{row}"] = _excel_number(entry.overtime_hours)
             ws[f"{DOUBLETIME_COL}{row}"] = _excel_number(entry.doubletime_hours)
-            ws[f"{DESCRIPTION_COL}{row}"] = entry.description
+            ws[f"{DESCRIPTION_COL}{row}"] = _export_description(entry)
 
             # Expense Report rows map one-to-one to Time Sheet rows using the template offset.
             if expense_ws is not None:
@@ -334,7 +335,7 @@ def build_timesheet_pdf(timesheet):
     # least five entry rows so the PDF mirrors the weekly timesheet form.
     entries_by_date = {}
     ordered_entries = list(
-        timesheet.entries.select_related("job", "work_code")
+        timesheet.entries.select_related("job", "work_code", "description_prefix")
         .order_by("work_date", "row_order")
     )
     for entry in ordered_entries:
@@ -370,7 +371,7 @@ def build_timesheet_pdf(timesheet):
                 ),
             ),
             "", "", "", "", "", "",
-        ], ["Job", "Code", "Reg", "OT", "DT", "Startup Bonus", "Description"]]
+        ], ["Job", "Code", "Reg", "OT", "DT", "SU Bonus", "Description"]]
 
         row_count = max(5, len(day_entries))
         for row_index in range(row_count):
@@ -383,7 +384,7 @@ def build_timesheet_pdf(timesheet):
                     _display_number(entry.overtime_hours),
                     _display_number(entry.doubletime_hours),
                     "Yes" if entry.overnight_stay else "",
-                    Paragraph(entry.description or "", small_wrap),
+                    Paragraph(escape(_export_description(entry)), small_wrap),
                 ])
             else:
                 day_data.append(["", "", "", "", "", "", ""])
@@ -537,7 +538,7 @@ def build_timesheet_pdf(timesheet):
             "Job",
             "Miles",
             "Mileage",
-            "Startup Bonus",
+            "SU Bonus",
             "Per Diem",
             "Air",
             "Hotel",
